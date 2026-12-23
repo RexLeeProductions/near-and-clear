@@ -1,5 +1,5 @@
 // Keeps Near & Clear working with no internet. Raise VERSION whenever a file changes.
-const VERSION = 'nearclear-v2';
+const VERSION = 'nearclear-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'app.js', 'logic.js', 'store.js', 'sound.js'];
 
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));

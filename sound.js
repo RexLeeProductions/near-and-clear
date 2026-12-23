@@ -56,7 +56,7 @@ export function hush() {
 // The reminder bell. Browsers only let a page make sound by itself after someone has touched it,
 // and iPads allow it one player at a time, so one player is kept ready and used for every reminder.
 const bell = new Audio();
-let ready = false, chime, quiet;
+let ready = false, chime, soft, quiet;
 export const bellReady = () => ready;
 /** Try to get the bell ready. Works on any touch; some installed apps allow it with no touch at all. */
 export async function readyBell() {
@@ -69,12 +69,13 @@ const onBell = blob => new Promise(ok => {
   bell.onended = () => ok(true); bell.onerror = () => ok(false);
   bell.src = urlOf(blob); bell.play().then(() => { ready = true; }).catch(() => ok(false));
 });
-/** Chime, then the family's voice (or the words read aloud). */
-export async function ring({ audio, text }, speak = true) {
+/** Chime, then the family's voice (or the words read aloud). A gentle one chimes once, not three times. */
+export async function ring({ audio, text }, speak = true, gentle = false) {
   hush();
   const mine = token; player = bell;
   chime = chime || new Blob([wavBytes(chimeSound(RATE), RATE)], { type: 'audio/wav' });
-  await onBell(chime);
+  soft = soft || new Blob([wavBytes(chimeSound(RATE).subarray(0, RATE * 1.4), RATE)], { type: 'audio/wav' });
+  await onBell(gentle ? soft : chime);
   if (mine !== token) return;
   if (audio && await onBell(audio)) return;
   if (mine === token) await say({ text }, speak);

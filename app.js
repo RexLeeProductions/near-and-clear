@@ -1,4 +1,4 @@
-import { DAYS, PARTS, MAX_QUESTIONS, dayPart, headline, timeText, dateText, planTime, spokenClock, pickAnswer, whenText, daysUntil, todaysPlan, mostAsked, medsDue, medsMissed, lastTaken, MAX_MEDS, REPEAT_MINUTES, hoursOk, newId, makeGate } from './logic.js';
+import { DAYS, PARTS, MAX_QUESTIONS, dayPart, headline, timeText, dateText, planTime, spokenClock, pickAnswer, whenText, daysUntil, todaysPlan, mostAsked, medsDue, medsMissed, lastTaken, MAX_MEDS, REPEAT_MINUTES, nudgesDue, everyText, EVERY, MAX_NUDGES, hoursOk, newId, makeGate } from './logic.js';
 import { load, save, backupFile, readBackup, examples } from './store.js';
 import { startRecording, say, ring, readyBell, bellReady, hush, urlOf, MAX_SECONDS } from './sound.js';
 
@@ -61,7 +61,7 @@ function drawClock() {
       h('span', { class: 'date' }, dateText(d)),
       plan.length || took ? h('span', { class: 'plan' }, took ? h('span', { class: 'pl took' }, h('b', {}, '✓ ' + timeText(new Date(took.t), s.hour24)), h('span', {}, `Taken: ${took.label || 'medicine'}`)) : null, plan.map(p => h('span', { class: 'pl' + (p.now ? ' on' : '') }, h('b', {}, p.now ? 'Now' : planTime(p.time, s.hour24)), h('span', {}, p.text)))) : null),
     qs.length ? h('div', { class: 'tiles' }, qs.map(q => h('button', { class: 'tile', onclick: () => answer(q) }, picture(q), h('span', { class: 'lbl' }, q.label)))) : null));
-  if (data.meds.length && !bellReady()) root.append(h('div', { class: 'wake' }, 'Touch the screen once to turn on reminder sounds'));
+  if ((data.meds.length || data.nudges.length) && !bellReady()) root.append(h('div', { class: 'wake' }, 'Touch the screen once to turn on reminder sounds'));
   fitAll();
 }
 /** An emoji drawn as a picture, so it scales to any space. */
@@ -168,20 +168,42 @@ function remind(m, due) {
   fitAll(); me.play();
 }
 
-function checkMeds() {
+/** A gentle reminder: it chimes once and clears itself after 5 minutes. With no `due` time it is only a try-out. */
+function nudge(r, due) {
+  const opened = Date.now(), words = r.text || r.label || 'Here is a little reminder.';
+  const shut = () => { hush(); box.remove(); alarm = null; drawn = ''; };
+  const play = async () => { box.classList.add('talking'); await ring({ audio: r.audio, text: words }, data.settings.speak, true); box.classList.remove('talking'); };
+  const done = () => { shut(); if (due) { r.last = due; keep('nudges'); draw(); } };
+  const box = h('div', { class: 'answer', role: 'alertdialog', 'aria-label': 'Reminder' },
+    h('div', { class: 'ans-pic' }, picture(r)),
+    h('div', { class: 'ans-txt' }, r.label && r.label !== words ? h('p', { class: 'ans-q' }, r.label) : null, h('p', { class: 'ans-a' }, words),
+      h('div', { class: 'ans-btns' }, h('button', { class: 'big', onclick: play }, 'Hear it again'), h('button', { class: 'big ok', onclick: () => { if (Date.now() - opened > 1500) done(); } }, 'OK'))));
+  alarm = { gentle: true, due, shut, done, until: opened + 5 * 60000 };
+  document.body.classList.remove('dim'); document.body.append(box);
+  fitAll(); play();
+}
+
+function checkReminders() {
   if (!data.settings.setupDone) return;
   const d = now(), missed = medsMissed(data.meds, data.doses, d);
   if (missed.length) { data.doses.push(...missed); data.doses.splice(0, data.doses.length - 500); keep('doses'); }
   const due = medsDue(data.meds, data.doses, d);
+  const next = due.find(x => Date.now() >= (later[medKey(x)] || 0));
   if (alarm) {
     if (!alarm.due) return;
+    if (alarm.gentle) {
+      if (next) { alarm.shut(); remind(next.m, next.due); } // medicine comes first; the gentle one returns afterwards
+      else if (Date.now() >= alarm.until) alarm.done();
+      return;
+    }
     if (!due.some(x => medKey(x) === medKey(alarm))) { alarm.shut(); draw(); } // the hour is up
     else if (Date.now() >= alarm.next) alarm.play();
     return;
   }
   if (view !== 'clock' || $('.answer') || $('.gate')) return; // rings as soon as they are done
-  const next = due.find(x => Date.now() >= (later[medKey(x)] || 0));
-  if (next) remind(next.m, next.due);
+  if (next) return remind(next.m, next.due);
+  const soft = nudgesDue(data.nudges, d)[0];
+  if (soft) nudge(soft.r, soft.due);
 }
 
 // ---------- the way into family settings: hold the corner, then tap three numbers ----------
@@ -283,6 +305,17 @@ function family() {
       data.doses.length ? h('div', {}, h('h3', {}, 'Latest reminders'), h('div', { class: 'log' }, [...data.doses].sort((a, b) => b.due - a.due).slice(0, 14).map(x => { const w = new Date(x.due); return h('div', {}, h('span', {}, `${DAYS[w.getDay()].slice(0, 3)} ${dateText(w).split(',')[0]}, ${clockTime(w)}`), h('span', {}, x.label || 'Medicine'), h('b', { class: x.t ? '' : 'warn' }, x.t ? 'Tapped at ' + clockTime(new Date(x.t)) : 'No tap')); }))) : null,
       h('p', { class: 'fine warnbox' }, h('b', {}, 'Please don’t rely on this alone. '), 'It only works while Near & Clear is open with the screen on and the volume up. A tap doesn’t prove the medicine was taken, so check the pill box. If a missed or double dose could be dangerous, ask the pharmacist about a locked pill dispenser.')),
 
+    h('div', { class: 'card' }, h('h2', {}, 'Other reminders'),
+      h('p', { class: 'fine' }, 'For water, washroom breaks, a walk and so on. One soft chime, then your voice. It clears by itself after 5 minutes.'),
+      h('div', { class: 'rows' }, data.nudges.map(r => h('div', { class: 'row' },
+        h('button', { class: 'row-main', onclick: () => go('nudge', r.id) }, picture(r), h('span', {}, h('b', {}, r.label || 'Reminder'),
+          h('small', {}, (r.every ? `${everyText(r.every)}, ${planTime(r.from, s.hour24)} to ${planTime(r.to, s.hour24)}` : `Once, at ${planTime(r.from, s.hour24)}`) + (r.days.length ? '. ' + DAY_CHIPS.filter(([n]) => r.days.includes(n)).map(x => x[1]).join(', ') : '')),
+          h('small', { class: r.audio ? '' : 'warn' }, r.audio ? 'Your voice is recorded' : 'Not recorded yet')))))),
+      data.nudges.length < MAX_NUDGES ? h('div', {}, h('p', {}, h('b', {}, 'Add one:')), h('div', { class: 'chips' }, NUDGES.map(([emoji, label, text, every, from, to]) => h('button', { class: 'chip', onclick: async () => {
+        const r = { id: newId(), label, text, emoji, every, from, to, days: [], last: now().getTime(), photo: null, audio: null };
+        data.nudges.push(r); await keep('nudges'); go('nudge', r.id);
+      } }, `${emoji} ${label || 'Something else'}`)))) : h('p', { class: 'fine' }, 'Eight is the most.')),
+
     h('div', { class: 'card' }, h('h2', {}, 'Asked most this week'),
       asked.length ? h('div', { class: 'asked' }, asked.map(a => h('div', {}, h('span', {}, a.label), h('meter', { min: 0, max: asked[0].n, value: a.n }), h('b', {}, String(a.n))))) : h('p', { class: 'fine' }, 'Nothing yet. This shows which questions are on their mind.')),
 
@@ -337,6 +370,43 @@ function medicine() {
     h('div', { class: 'btns' },
       h('button', { class: 'btn', onclick: () => { if (recorder) return toast('Finish the recording first.'); if (!alarm) remind(m, 0); } }, 'Try it now'),
       h('button', { class: 'btn danger', onclick: async () => { if (!confirm(`Remove “${m.label || 'this reminder'}” and its recording? This can’t be undone.`)) return; data.meds.splice(data.meds.indexOf(m), 1); await keep('meds'); go('family'); } }, 'Remove this reminder')));
+}
+
+const NUDGES = [ // picture, name, words, minutes between, first, last
+  ['💧', 'Drink some water', 'It is time for a drink of water.', 120, '09:00', '19:00'],
+  ['🚻', 'Washroom break', 'This is a good time for a washroom break.', 120, '08:00', '20:00'],
+  ['🚶', 'Stretch or walk', 'Let’s get up and have a little stretch.', 0, '10:30', '10:30'],
+  ['🍎', 'Have a snack', 'It is time for a little snack.', 0, '15:00', '15:00'],
+  ['🛏️', 'Get ready for bed', 'It is time to get ready for bed.', 0, '20:30', '20:30'],
+  ['🔔', '', '', 0, '12:00', '12:00'],
+];
+const NUDGE_EMOJI = ['💧', '☕', '🚻', '🚶', '🍎', '🍽️', '🛏️', '🦷', '👓', '👂', '📞', '🐕', '🔔'];
+function nudgePage() {
+  const r = data.nudges.find(x => x.id === editing);
+  if (!r) return family();
+  const moved = () => { r.last = now().getTime(); keep('nudges'); }; // a new time starts from now
+  const time = k => h('input', { type: 'time', value: r[k], onchange: e => {
+    const v = e.target.value.slice(0, 5); if (!v) { e.target.value = r[k]; return; }
+    if (k === 'from' && (!r.every || v > r.to)) r.to = v;
+    if (k === 'to' && v < r.from) { e.target.value = r.to; return toast('The last time must be after the first one.'); }
+    r[k] = v; moved(); redraw();
+  } });
+  return h('section', { class: 'page' },
+    h('div', { class: 'bar' }, h('h1', {}, 'Reminder'), h('button', { class: 'btn primary', onclick: () => go('family') }, 'Done')),
+    h('div', { class: 'card' },
+      field('Name', h('input', { type: 'text', value: r.label, maxLength: 40, placeholder: 'Water the plants', oninput: e => { r.label = e.target.value.trim(); keep('nudges'); } })),
+      field('How often', h('select', { onchange: e => { r.every = Number(e.target.value); if (!r.every) r.to = r.from; else if (r.to <= r.from) r.to = r.from < '19:00' ? '19:00' : '23:00' > r.from ? '23:00' : r.from; moved(); redraw(); } }, [0, ...EVERY].map(n => h('option', { value: n, selected: r.every === n }, n ? everyText(n) : 'Once a day')))),
+      r.every ? h('div', { class: 'grid4' }, field('First one', time('from')), field('No later than', time('to'))) : field('Time', time('from')),
+      h('p', {}, h('b', {}, 'Days'), ' (none chosen means every day)'), chips(DAY_CHIPS, r.days, moved),
+      photoRow(r, 'nudges'),
+      r.photo ? null : h('div', { class: 'chips emoji' }, NUDGE_EMOJI.map(x => h('button', { class: 'chip' + (r.emoji === x ? ' on' : ''), 'aria-label': 'Picture ' + x, onclick: () => { r.emoji = x; keep('nudges'); redraw(); } }, x)))),
+    h('div', { class: 'card' },
+      field('Words on the screen', h('textarea', { rows: 2, value: r.text, maxLength: 160, placeholder: 'It is time to water the plants.', oninput: e => { r.text = e.target.value.trim(); keep('nudges'); } }), 'Visitors can see this too, so keep private things gently worded.'),
+      recSlot(r, 'nudges')),
+    /[💧☕]/u.test(r.emoji) ? h('p', { class: 'fine' }, 'Some people are told to limit how much they drink. If that might apply, check with their doctor first.') : null,
+    h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => { if (recorder) return toast('Finish the recording first.'); if (!alarm) nudge(r, 0); } }, 'Try it now'),
+      h('button', { class: 'btn danger', onclick: async () => { if (!confirm(`Remove “${r.label || 'this reminder'}” and its recording? This can’t be undone.`)) return; data.nudges.splice(data.nudges.indexOf(r), 1); await keep('nudges'); go('family'); } }, 'Remove this reminder')));
 }
 
 const EMOJI = ['👩', '👨', '👵', '👴', '🏠', '🍽️', '☕', '🚗', '🐕', '🐈', '💐', '⛪', '📺', '🛏️', '👛', '💙'];
@@ -433,7 +503,7 @@ function restoreInput() {
     try {
       const fresh = readBackup(await f.text());
       if (data.questions.length && !confirm('Replace everything on this device with the backup?')) return;
-      fresh.settings.setupDone = true; for (const m of fresh.meds) m.since = now().getTime(); await save(fresh); data = fresh; go('family'); toast('Backup restored.');
+      fresh.settings.setupDone = true; for (const m of fresh.meds) m.since = now().getTime(); for (const r of fresh.nudges) r.last = now().getTime(); await save(fresh); data = fresh; go('family'); toast('Backup restored.');
     } catch (err) { toast(err.message); }
   } });
 }
@@ -464,7 +534,7 @@ function draw() {
     if (Date.now() - idle > 10 * 60000) return go('clock'); // never leave settings open for them to find
     if (drawn === view) return;
     drawn = view; root.style.transform = ''; document.body.classList.remove('dim'); document.body.dataset.part = 'morning';
-    root.replaceChildren(view === 'question' ? question() : view === 'medicine' ? medicine() : family());
+    root.replaceChildren(view === 'question' ? question() : view === 'medicine' ? medicine() : view === 'nudge' ? nudgePage() : family());
   }
 }
 
@@ -477,6 +547,6 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
   }
   document.body.append(corner);
   await Promise.race([readyBell(), new Promise(r => setTimeout(r, 800))]);
-  draw(); stayAwake(); checkMeds();
-  setInterval(() => { draw(); checkMeds(); }, 1000);
+  draw(); stayAwake(); checkReminders();
+  setInterval(() => { draw(); checkReminders(); }, 1000);
 })();

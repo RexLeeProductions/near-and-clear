@@ -136,6 +136,31 @@ export function lastTaken(doses, d) {
   return doses.filter(x => x.t && x.t <= +d && isoDate(new Date(x.t)) === isoDate(d)).sort((a, b) => b.t - a.t)[0] || null;
 }
 
+// ---------- other reminders: water, washroom, a walk ----------
+
+export const MAX_NUDGES = 8;
+export const NUDGE_MINUTES = 15; // one that could not be shown by then is skipped
+const minutes = t => { const [H, M] = t.split(':').map(Number); return H * 60 + M; };
+
+/** The reminders to show now, oldest first. `every` is in minutes (0 = once a day, at `from`); `last` is the newest one already dealt with. */
+export function nudgesDue(nudges, d) {
+  const out = [];
+  for (const r of nudges) {
+    if (r.days.length && !r.days.includes(d.getDay())) continue;
+    const from = minutes(r.from), to = r.every ? minutes(r.to) : from;
+    for (let m = to - (r.every ? (to - from) % r.every : 0); m >= from; m -= r.every || 1e4) {
+      const t = +new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, m);
+      if (t > d) continue;
+      if (d - t < NUDGE_MINUTES * 60000 && t > r.last) out.push({ r, due: t });
+      break; // only the newest matters
+    }
+  }
+  return out.sort((a, b) => a.due - b.due);
+}
+/** 120 -> "Every 2 hours" */
+export const everyText = n => (n === 60 ? 'Every hour' : n === 30 ? 'Every 30 minutes' : n === 90 ? 'Every hour and a half' : `Every ${n / 60} hours`);
+export const EVERY = [30, 60, 90, 120, 180, 240];
+
 /** How often each question was tapped in the last 7 days, most first. */
 export function mostAsked(taps, questions, now) {
   const since = now - 7 * 864e5, n = {};
@@ -207,6 +232,7 @@ export function cleanData(raw, media = x => x) {
     }),
     plan: list(raw.plan).filter(p => /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time || '')).map(p => ({ id: str(p.id, 40) || newId(), time: p.time, text: str(p.text, 40), days: days(p.days), date: iso(p.date) })),
     meds: list(raw.meds).filter(m => m && /^([01]\d|2[0-3]):[0-5]\d$/.test(m.time || '')).slice(0, MAX_MEDS).map(m => ({ id: str(m.id, 40) || newId(), label: str(m.label, 40), text: str(m.text, 160), time: m.time, days: days(m.days), since: Number.isFinite(m.since) ? m.since : 0, photo: media(m.photo) || null, audio: media(m.audio) || null })),
+    nudges: list(raw.nudges).filter(r => r && /^([01]\d|2[0-3]):[0-5]\d$/.test(r.from || '')).slice(0, MAX_NUDGES).map(r => ({ id: str(r.id, 40) || newId(), label: str(r.label, 40), text: str(r.text, 160), emoji: str(r.emoji, 8) || '🔔', every: EVERY.includes(r.every) ? r.every : 0, from: r.from, to: /^([01]\d|2[0-3]):[0-5]\d$/.test(r.to || '') && r.to >= r.from ? r.to : r.from, days: days(r.days), last: Number.isFinite(r.last) ? r.last : 0, photo: media(r.photo) || null, audio: media(r.audio) || null })),
     doses: list(raw.doses).filter(x => x && Number.isFinite(x.due)).map(x => ({ m: str(x.m, 40), label: str(x.label, 40), due: x.due, t: Number.isFinite(x.t) ? x.t : 0 })).slice(-500),
     taps: list(raw.taps).filter(t => t && Number.isFinite(t.t)).map(t => ({ q: str(t.q, 40), t: t.t })).slice(-3000),
   };
