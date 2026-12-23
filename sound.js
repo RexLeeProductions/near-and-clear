@@ -1,5 +1,5 @@
 // Recording and playing voices.
-import { tidySound, wavBytes } from './logic.js';
+import { tidySound, wavBytes, chimeSound } from './logic.js';
 
 export const MAX_SECONDS = 30;
 const RATE = 24000;
@@ -53,6 +53,33 @@ export function hush() {
   if (player) { player.pause(); player = null; }
   if (window.speechSynthesis) speechSynthesis.cancel();
 }
+// The reminder bell. Browsers only let a page make sound by itself after someone has touched it,
+// and iPads allow it one player at a time, so one player is kept ready and used for every reminder.
+const bell = new Audio();
+let ready = false, chime, quiet;
+export const bellReady = () => ready;
+/** Try to get the bell ready. Works on any touch; some installed apps allow it with no touch at all. */
+export async function readyBell() {
+  if (ready || !bell.paused) return;
+  quiet = quiet || new Blob([wavBytes(new Float32Array(2400), RATE)], { type: 'audio/wav' });
+  bell.onended = bell.onerror = null; bell.src = urlOf(quiet);
+  try { await bell.play(); ready = true; } catch { /* not allowed yet */ }
+}
+const onBell = blob => new Promise(ok => {
+  bell.onended = () => ok(true); bell.onerror = () => ok(false);
+  bell.src = urlOf(blob); bell.play().then(() => { ready = true; }).catch(() => ok(false));
+});
+/** Chime, then the family's voice (or the words read aloud). */
+export async function ring({ audio, text }, speak = true) {
+  hush();
+  const mine = token; player = bell;
+  chime = chime || new Blob([wavBytes(chimeSound(RATE), RATE)], { type: 'audio/wav' });
+  await onBell(chime);
+  if (mine !== token) return;
+  if (audio && await onBell(audio)) return;
+  if (mine === token) await say({ text }, speak);
+}
+
 /** Play a recording, or read the words aloud if there is none. Resolves when it finishes. */
 export function say({ audio, text }, speak = true) {
   hush();

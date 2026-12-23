@@ -18,7 +18,7 @@ async function put(pairs) {
   });
 }
 
-const KEYS = ['settings', 'questions', 'plan', 'taps'];
+const KEYS = ['settings', 'questions', 'plan', 'meds', 'doses', 'taps'];
 export async function load() {
   const vals = await Promise.all(KEYS.map(get)), raw = {};
   KEYS.forEach((k, i) => { raw[k] = vals[i]; });
@@ -39,7 +39,8 @@ export async function backupFile(data) {
     ...q, photo: q.photo ? await toUrl(q.photo) : null,
     answers: await Promise.all(q.answers.map(async a => ({ ...a, audio: a.audio ? await toUrl(a.audio) : null }))),
   })));
-  return new Blob([JSON.stringify({ app: 'near-and-clear', version: 1, ...data, questions })], { type: 'application/json' });
+  const meds = await Promise.all(data.meds.map(async m => ({ ...m, photo: m.photo ? await toUrl(m.photo) : null, audio: m.audio ? await toUrl(m.audio) : null })));
+  return new Blob([JSON.stringify({ app: 'near-and-clear', version: 1, ...data, questions, meds })], { type: 'application/json' });
 }
 export function readBackup(text) {
   let raw;

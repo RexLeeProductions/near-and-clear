@@ -1,6 +1,6 @@
-import { DAYS, PARTS, MAX_QUESTIONS, dayPart, headline, timeText, dateText, planTime, spokenClock, pickAnswer, whenText, daysUntil, todaysPlan, mostAsked, hoursOk, newId, makeGate } from './logic.js';
+import { DAYS, PARTS, MAX_QUESTIONS, dayPart, headline, timeText, dateText, planTime, spokenClock, pickAnswer, whenText, daysUntil, todaysPlan, mostAsked, medsDue, medsMissed, lastTaken, MAX_MEDS, REPEAT_MINUTES, hoursOk, newId, makeGate } from './logic.js';
 import { load, save, backupFile, readBackup, examples } from './store.js';
-import { startRecording, say, hush, urlOf, MAX_SECONDS } from './sound.js';
+import { startRecording, say, ring, readyBell, bellReady, hush, urlOf, MAX_SECONDS } from './sound.js';
 
 const $ = s => document.querySelector(s);
 const root = $('#app');
@@ -49,8 +49,8 @@ function sky(d) {
 function drawClock() {
   const d = now(), s = data.settings, part = dayPart(d, s.hours), head = headline(d, s.hours);
   document.body.dataset.part = part;
-  document.body.classList.toggle('dim', s.dim && part === 'night');
-  const plan = part === 'night' ? [] : todaysPlan(data.plan, d);
+  document.body.classList.toggle('dim', s.dim && part === 'night' && !alarm);
+  const took = lastTaken(data.doses, d), plan = part === 'night' ? [] : todaysPlan(data.plan, d, took ? 2 : 3);
   const qs = data.questions.filter(q => q.label);
   root.replaceChildren(h('main', { class: `clock n${qs.length}` },
     h('button', { class: 'face', 'aria-label': 'Say the day and time', onclick: () => sayClock() },
@@ -59,8 +59,9 @@ function drawClock() {
       h('span', { class: 'part' }, head.part),
       h('span', { class: 'time' }, timeText(d, s.hour24)),
       h('span', { class: 'date' }, dateText(d)),
-      plan.length ? h('span', { class: 'plan' }, plan.map(p => h('span', { class: 'pl' + (p.now ? ' on' : '') }, h('b', {}, p.now ? 'Now' : planTime(p.time, s.hour24)), h('span', {}, p.text)))) : null),
+      plan.length || took ? h('span', { class: 'plan' }, took ? h('span', { class: 'pl took' }, h('b', {}, '✓ ' + timeText(new Date(took.t), s.hour24)), h('span', {}, `Taken: ${took.label || 'medicine'}`)) : null, plan.map(p => h('span', { class: 'pl' + (p.now ? ' on' : '') }, h('b', {}, p.now ? 'Now' : planTime(p.time, s.hour24)), h('span', {}, p.text)))) : null),
     qs.length ? h('div', { class: 'tiles' }, qs.map(q => h('button', { class: 'tile', onclick: () => answer(q) }, picture(q), h('span', { class: 'lbl' }, q.label)))) : null));
+  if (data.meds.length && !bellReady()) root.append(h('div', { class: 'wake' }, 'Touch the screen once to turn on reminder sounds'));
   fitAll();
 }
 /** An emoji drawn as a picture, so it scales to any space. */
@@ -131,6 +132,58 @@ function showAnswer({ pic, title, lines, sound }) {
   play();
 }
 
+// ---------- medicine reminders ----------
+
+let alarm = null; // the reminder on screen now
+const later = {}; // "Not yet" was tapped: when to ask again
+const medKey = x => x.m.id + x.due;
+
+/** Show a reminder. With no `due` time it is only a try-out, and nothing is written down. */
+function remind(m, due) {
+  const opened = Date.now(), me = { m, due, next: 0 };
+  const shut = () => { hush(); box.remove(); alarm = null; drawn = ''; };
+  // a tap meant for the clock, just as this appears, must not count as "I took it"
+  const careful = f => () => { if (Date.now() - opened > 1500) f(); };
+  me.shut = shut;
+  me.play = async () => {
+    me.next = Date.now() + REPEAT_MINUTES * 60000; box.classList.add('talking');
+    await ring({ audio: m.audio, text: words }, data.settings.speak);
+    box.classList.remove('talking');
+  };
+  const words = m.text || 'It is time for your medicine.';
+  const box = h('div', { class: 'answer alarm', role: 'alertdialog', 'aria-label': 'Medicine reminder' },
+    h('div', { class: 'ans-pic' }, picture({ photo: m.photo, emoji: '💊' })),
+    h('div', { class: 'ans-txt' },
+      h('p', { class: 'ans-q' }, m.label || 'Medicine'), h('p', { class: 'ans-a' }, words),
+      h('div', { class: 'ans-btns' },
+        h('button', { class: 'big ok', onclick: careful(() => {
+          shut();
+          if (!due) return toast('That is how it will look and sound. Nothing was written down.');
+          data.doses.push({ m: m.id, label: m.label, due, t: now().getTime() }); data.doses.splice(0, data.doses.length - 500);
+          keep('doses'); draw();
+        }) }, 'I took it'),
+        h('button', { class: 'big', onclick: careful(() => { if (due) later[medKey(me)] = Date.now() + REPEAT_MINUTES * 60000; shut(); draw(); }) }, 'Not yet'),
+        h('button', { class: 'big', onclick: () => me.play() }, 'Hear it again'))));
+  alarm = me; document.body.classList.remove('dim'); document.body.append(box);
+  fitAll(); me.play();
+}
+
+function checkMeds() {
+  if (!data.settings.setupDone) return;
+  const d = now(), missed = medsMissed(data.meds, data.doses, d);
+  if (missed.length) { data.doses.push(...missed); data.doses.splice(0, data.doses.length - 500); keep('doses'); }
+  const due = medsDue(data.meds, data.doses, d);
+  if (alarm) {
+    if (!alarm.due) return;
+    if (!due.some(x => medKey(x) === medKey(alarm))) { alarm.shut(); draw(); } // the hour is up
+    else if (Date.now() >= alarm.next) alarm.play();
+    return;
+  }
+  if (view !== 'clock' || $('.answer') || $('.gate')) return; // rings as soon as they are done
+  const next = due.find(x => Date.now() >= (later[medKey(x)] || 0));
+  if (next) remind(next.m, next.due);
+}
+
 // ---------- the way into family settings: hold the corner, then tap three numbers ----------
 
 const corner = h('button', { class: 'corner', 'aria-label': 'Family settings: press and hold' }, svg('<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'));
@@ -164,6 +217,7 @@ function gate() {
 let editing = null, recorder = null;
 function go(v, id = null) {
   if (recorder) { recorder.cancel(); recorder = null; }
+  if (alarm) alarm.shut();
   hush(); $('.answer')?.remove();
   view = v; editing = id; drawn = ''; idle = Date.now();
   document.body.classList.toggle('settings', v !== 'clock');
@@ -188,11 +242,12 @@ function welcome() {
     h('button', { class: 'btn primary wide', onclick: async () => { Object.assign(data, examples()); data.settings.setupDone = true; await keep(); go('family'); toast('These are only examples. Tap one to make it yours.'); } }, 'Start with examples'),
     h('button', { class: 'btn wide', onclick: async () => { data.settings.setupDone = true; await keep(); go('family'); } }, 'Start empty'),
     h('label', { class: 'btn wide' }, 'Restore a backup', restoreInput()),
-    h('p', { class: 'fine' }, 'Everything stays on this device. Near & Clear is not an emergency or medicine alarm.'));
+    h('p', { class: 'fine' }, 'Everything stays on this device. Near & Clear is not an emergency alarm.'));
 }
 
 function family() {
   const s = data.settings, d = now(), asked = mostAsked(data.taps, data.questions, d.getTime());
+  const clockTime = t => planTime(timeText(t, true), s.hour24);
   const setHour = (k, v) => {
     const n = { ...s.hours, [k]: Number(v) };
     if (!hoursOk(n)) { toast('Those times would overlap. Morning, afternoon, evening and night must be in order.'); return redraw(); }
@@ -219,6 +274,15 @@ function family() {
       h('div', { class: 'rows' }, [...data.plan].sort((a, b) => a.time.localeCompare(b.time)).map(planRow)),
       h('button', { class: 'btn', onclick: () => { data.plan.push({ id: newId(), time: '12:00', text: '', days: [], date: '' }); keep('plan'); redraw(); } }, '+ Add to the plan')),
 
+    h('div', { class: 'card' }, h('h2', {}, 'Medicine reminders'),
+      h('p', { class: 'fine' }, 'A chime, then your voice. It asks again every 5 minutes until someone taps “I took it”, and stops after an hour.'),
+      h('div', { class: 'rows' }, [...data.meds].sort((a, b) => a.time.localeCompare(b.time)).map(m => h('div', { class: 'row' },
+        h('button', { class: 'row-main', onclick: () => go('medicine', m.id) }, picture({ photo: m.photo, emoji: '💊' }), h('span', {}, h('b', {}, `${planTime(m.time, s.hour24)}: ${m.label || 'Medicine'}`),
+          h('small', { class: m.audio ? '' : 'warn' }, (m.days.length ? DAY_CHIPS.filter(([n]) => m.days.includes(n)).map(x => x[1]).join(', ') : 'Every day') + (m.audio ? '. Your voice is recorded' : '. Not recorded yet'))))))),
+      data.meds.length < MAX_MEDS ? h('button', { class: 'btn', onclick: async () => { const m = { id: newId(), label: '', text: '', time: '08:00', days: [], since: now().getTime(), photo: null, audio: null }; data.meds.push(m); await keep('meds'); go('medicine', m.id); } }, '+ Add a medicine reminder') : null,
+      data.doses.length ? h('div', {}, h('h3', {}, 'Latest reminders'), h('div', { class: 'log' }, [...data.doses].sort((a, b) => b.due - a.due).slice(0, 14).map(x => { const w = new Date(x.due); return h('div', {}, h('span', {}, `${DAYS[w.getDay()].slice(0, 3)} ${dateText(w).split(',')[0]}, ${clockTime(w)}`), h('span', {}, x.label || 'Medicine'), h('b', { class: x.t ? '' : 'warn' }, x.t ? 'Tapped at ' + clockTime(new Date(x.t)) : 'No tap')); }))) : null,
+      h('p', { class: 'fine warnbox' }, h('b', {}, 'Please don’t rely on this alone. '), 'It only works while Near & Clear is open with the screen on and the volume up. A tap doesn’t prove the medicine was taken, so check the pill box. If a missed or double dose could be dangerous, ask the pharmacist about a locked pill dispenser.')),
+
     h('div', { class: 'card' }, h('h2', {}, 'Asked most this week'),
       asked.length ? h('div', { class: 'asked' }, asked.map(a => h('div', {}, h('span', {}, a.label), h('meter', { min: 0, max: asked[0].n, value: a.n }), h('b', {}, String(a.n))))) : h('p', { class: 'fine' }, 'Nothing yet. This shows which questions are on their mind.')),
 
@@ -237,7 +301,7 @@ function family() {
 
     h('div', { class: 'card' }, h('h2', {}, 'Backup'), h('p', {}, 'Your recordings are only on this device. Save a backup after you change them, in case it breaks.'),
       h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: doBackup }, 'Save a backup'), h('label', { class: 'btn' }, 'Restore a backup', restoreInput()))),
-    h('p', { class: 'fine' }, 'Near & Clear is not an emergency or medicine alarm, and does not replace care. Nothing you add leaves this device unless you save a backup and share it.'));
+    h('p', { class: 'fine' }, 'Near & Clear is not an emergency alarm, and does not replace care. Nothing you add leaves this device unless you save a backup and share it.'));
 }
 
 function planRow(p) {
@@ -248,6 +312,31 @@ function planRow(p) {
     h('details', { open: !!(p.days.length || p.date) }, h('summary', {}, p.date ? 'Only on ' + p.date : p.days.length ? 'Some days' : 'Every day'),
       chips(DAY_CHIPS, p.days, () => keep('plan')),
       field('Or only on one date', h('input', { type: 'date', value: p.date, onchange: e => { p.date = e.target.value; keep('plan'); } }))));
+}
+
+function photoRow(x, key) {
+  return h('div', { class: 'photo-row' }, picture(x.emoji ? x : { photo: x.photo, emoji: '💊' }), h('div', {},
+    h('label', { class: 'btn' }, x.photo ? 'Change the photo' : 'Add a photo', h('input', { type: 'file', accept: 'image/*', class: 'hide', onchange: async e => { const f = e.target.files[0]; if (!f) return; try { x.photo = await shrink(f); await keep(key); redraw(); } catch { toast('That picture could not be opened. Try another one.'); } } })),
+    x.photo ? h('button', { class: 'btn', onclick: () => { x.photo = null; keep(key); redraw(); } }, 'Remove photo') : null));
+}
+
+function medicine() {
+  const m = data.meds.find(x => x.id === editing);
+  if (!m) return family();
+  const moved = () => { m.since = now().getTime(); keep('meds'); }; // a new time starts from now, so it never rings for earlier today
+  return h('section', { class: 'page' },
+    h('div', { class: 'bar' }, h('h1', {}, 'Medicine reminder'), h('button', { class: 'btn primary', onclick: () => go('family') }, 'Done')),
+    h('div', { class: 'card' },
+      field('Time', h('input', { type: 'time', value: m.time, onchange: e => { if (e.target.value) { m.time = e.target.value.slice(0, 5); moved(); } else e.target.value = m.time; } })),
+      h('p', {}, h('b', {}, 'Days'), ' (none chosen means every day)'), chips(DAY_CHIPS, m.days, moved),
+      field('Name', h('input', { type: 'text', value: m.label, maxLength: 40, placeholder: 'Morning pills', oninput: e => { m.label = e.target.value.trim(); keep('meds'); } }), 'If several are taken at the same time, make one reminder for all of them.'),
+      photoRow(m, 'meds'), h('p', { class: 'fine' }, 'A photo of the pill box, where it is kept, works well.')),
+    h('div', { class: 'card' },
+      field('Words on the screen', h('textarea', { rows: 2, value: m.text, maxLength: 160, placeholder: 'It is time for your medicine.', oninput: e => { m.text = e.target.value.trim(); keep('meds'); } }), 'Say where it is: “Your pills are in the blue box by the kettle.”'),
+      recSlot(m, 'meds')),
+    h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => { if (recorder) return toast('Finish the recording first.'); if (!alarm) remind(m, 0); } }, 'Try it now'),
+      h('button', { class: 'btn danger', onclick: async () => { if (!confirm(`Remove “${m.label || 'this reminder'}” and its recording? This can’t be undone.`)) return; data.meds.splice(data.meds.indexOf(m), 1); await keep('meds'); go('family'); } }, 'Remove this reminder')));
 }
 
 const EMOJI = ['👩', '👨', '👵', '👴', '🏠', '🍽️', '☕', '🚗', '🐕', '🐈', '💐', '⛪', '📺', '🛏️', '👛', '💙'];
@@ -261,9 +350,7 @@ function question() {
     h('div', { class: 'card' },
       field('What do they ask?', label, 'Use their own words.'),
       q.label ? null : h('div', { class: 'chips' }, IDEAS.map(t => h('button', { class: 'chip', onclick: () => { q.label = t; keep('questions'); redraw(); } }, t))),
-      h('div', { class: 'photo-row' }, picture(q), h('div', {},
-        h('label', { class: 'btn' }, q.photo ? 'Change the photo' : 'Add a photo', h('input', { type: 'file', accept: 'image/*', class: 'hide', onchange: async e => { const f = e.target.files[0]; if (!f) return; try { q.photo = await shrink(f); await keep('questions'); redraw(); } catch { toast('That picture could not be opened. Try another one.'); } } })),
-        q.photo ? h('button', { class: 'btn', onclick: () => { q.photo = null; keep('questions'); redraw(); } }, 'Remove photo') : null)),
+      photoRow(q, 'questions'),
       q.photo ? null : h('div', { class: 'chips emoji' }, EMOJI.map(x => h('button', { class: 'chip' + (q.emoji === x ? ' on' : ''), 'aria-label': 'Picture ' + x, onclick: () => { q.emoji = x; keep('questions'); redraw(); } }, x)))),
 
     q.answers.map((a, i) => answerCard(q, a, i)),
@@ -275,13 +362,14 @@ function question() {
       h('button', { class: 'btn danger', onclick: async () => { if (!confirm(`Remove “${q.label || 'this question'}” and its recordings? This can’t be undone.`)) return; data.questions.splice(data.questions.indexOf(q), 1); await keep('questions'); go('family'); } }, 'Remove this question')));
 }
 
-function answerCard(q, a, i) {
+/** Record, play and delete one voice recording. */
+function recSlot(a, key) {
   const slot = h('div', { class: 'rec' });
   const show = () => {
     if (a.audio) slot.replaceChildren(
       h('button', { class: 'btn', onclick: () => say(a) }, '▶ Play'),
       h('button', { class: 'btn', onclick: start }, 'Record again'),
-      h('button', { class: 'btn', onclick: () => { hush(); a.audio = null; keep('questions'); show(); } }, 'Delete recording'));
+      h('button', { class: 'btn', onclick: () => { hush(); a.audio = null; keep(key); show(); } }, 'Delete recording'));
     else slot.replaceChildren(h('button', { class: 'btn rec-btn', onclick: start }, '● Record your voice'));
   };
   const start = async () => {
@@ -292,7 +380,7 @@ function answerCard(q, a, i) {
       if (!rec || recorder !== rec) return;
       clearInterval(tick); recorder = null;
       slot.replaceChildren(h('p', { class: 'fine' }, 'Saving…'));
-      try { a.audio = await rec.stop(); await keep('questions'); toast('Saved. Tap Play to hear it.'); } catch (e) { toast(e.message); }
+      try { a.audio = await rec.stop(); await keep(key); toast('Saved. Tap Play to hear it.'); } catch (e) { toast(e.message); }
       show();
     };
     slot.replaceChildren(h('p', { class: 'fine' }, 'Allow the microphone if you are asked…'));
@@ -306,11 +394,15 @@ function answerCard(q, a, i) {
     slot.replaceChildren(h('button', { class: 'btn rec-btn on', onclick: finish }, '■ Stop'), h('span', { class: 'fine' }, count, ` of ${MAX_SECONDS} seconds`));
   };
   show();
+  return slot;
+}
+
+function answerCard(q, a, i) {
   return h('div', { class: 'card' },
     h('h2', {}, i ? 'Answer for a certain time' : 'Usual answer'),
     i ? h('div', {}, h('p', { class: 'fine' }, 'Play this one instead when it is:'), chips(PART_CHIPS, a.parts, () => keep('questions')), chips(DAY_CHIPS, a.days, () => keep('questions'))) : null,
     field('Words on the screen', h('textarea', { rows: 2, value: a.text, maxLength: 160, placeholder: 'Anna is fine. She will be here soon.', oninput: e => { a.text = e.target.value.trim(); keep('questions'); } }), i ? null : 'Short and calm works best, as if they had never asked before.'),
-    slot,
+    recSlot(a, 'questions'),
     i ? h('button', { class: 'btn danger', onclick: () => { if (a.audio && !confirm('Remove this answer and its recording?')) return; q.answers.splice(i, 1); keep('questions'); redraw(); } }, 'Remove this answer') : null);
 }
 
@@ -341,7 +433,7 @@ function restoreInput() {
     try {
       const fresh = readBackup(await f.text());
       if (data.questions.length && !confirm('Replace everything on this device with the backup?')) return;
-      fresh.settings.setupDone = true; await save(fresh); data = fresh; go('family'); toast('Backup restored.');
+      fresh.settings.setupDone = true; for (const m of fresh.meds) m.since = now().getTime(); await save(fresh); data = fresh; go('family'); toast('Backup restored.');
     } catch (err) { toast(err.message); }
   } });
 }
@@ -355,6 +447,7 @@ async function stayAwake() {
 }
 document.addEventListener('visibilitychange', () => { drawn = ''; stayAwake(); });
 document.addEventListener('pointerdown', () => { idle = Date.now(); stayAwake(); });
+for (const ev of ['pointerup', 'click', 'keydown']) document.addEventListener(ev, () => { if (!bellReady()) readyBell().then(() => { if (bellReady()) $('.wake')?.remove(); }); });
 document.addEventListener('input', () => { idle = Date.now(); });
 document.addEventListener('contextmenu', e => { if (view === 'clock') e.preventDefault(); });
 
@@ -371,7 +464,7 @@ function draw() {
     if (Date.now() - idle > 10 * 60000) return go('clock'); // never leave settings open for them to find
     if (drawn === view) return;
     drawn = view; root.style.transform = ''; document.body.classList.remove('dim'); document.body.dataset.part = 'morning';
-    root.replaceChildren(view === 'question' ? question() : family());
+    root.replaceChildren(view === 'question' ? question() : view === 'medicine' ? medicine() : family());
   }
 }
 
@@ -383,6 +476,7 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
     return;
   }
   document.body.append(corner);
-  draw(); stayAwake();
-  setInterval(draw, 1000);
+  await Promise.race([readyBell(), new Promise(r => setTimeout(r, 800))]);
+  draw(); stayAwake(); checkMeds();
+  setInterval(() => { draw(); checkMeds(); }, 1000);
 })();

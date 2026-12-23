@@ -106,6 +106,36 @@ export function todaysPlan(items, d, max = 3) {
     .map(i => ({ ...i, now: i.mins <= now }));
 }
 
+// ---------- medicine reminders ----------
+
+export const MAX_MEDS = 8;
+export const RING_MINUTES = 60; // after this it stops asking, so nobody is told to take a dose very late
+export const REPEAT_MINUTES = 5;
+
+/** The times (newest first) this reminder has come round, today and `back` days before. Built from the calendar, so clock changes are fine. */
+function timesDue(m, d, back) {
+  const [H, M] = m.time.split(':').map(Number), out = [];
+  for (let i = 0; i <= back; i++) {
+    const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() - i, H, M);
+    if (t <= d && +t >= m.since && (!m.days.length || m.days.includes(t.getDay()))) out.push(+t);
+  }
+  return out;
+}
+const answered = (doses, m, due) => doses.some(x => x.m === m.id && x.due === due);
+
+/** Reminders that should be ringing now, oldest first. Looks at yesterday too, for one set just before midnight. */
+export function medsDue(meds, doses, d) {
+  return meds.flatMap(m => timesDue(m, d, 1).filter(t => d - t < RING_MINUTES * 60000 && !answered(doses, m, t)).map(due => ({ m, due }))).sort((a, b) => a.due - b.due);
+}
+/** Reminders from the last week that nobody tapped and that nobody has written down yet. */
+export function medsMissed(meds, doses, d) {
+  return meds.flatMap(m => timesDue(m, d, 7).filter(t => d - t >= RING_MINUTES * 60000 && !answered(doses, m, t)).map(due => ({ m: m.id, label: m.label, due, t: 0 })));
+}
+/** The last one tapped today, for the "did I take my pills?" line on the clock. */
+export function lastTaken(doses, d) {
+  return doses.filter(x => x.t && x.t <= +d && isoDate(new Date(x.t)) === isoDate(d)).sort((a, b) => b.t - a.t)[0] || null;
+}
+
 /** How often each question was tapped in the last 7 days, most first. */
 export function mostAsked(taps, questions, now) {
   const since = now - 7 * 864e5, n = {};
@@ -128,6 +158,18 @@ export function tidySound(x, rate) {
   const gain = Math.min(8, 0.92 / peak), out = new Float32Array(b - a + 1);
   for (let i = 0; i < out.length; i++) out[i] = x[a + i] * gain;
   return out;
+}
+
+/** Three soft pairs of bell notes. */
+export function chimeSound(rate) {
+  const x = new Float32Array(Math.round(rate * 4.2));
+  [[0, 659], [0.45, 523], [1.4, 659], [1.85, 523], [2.8, 659], [3.25, 523]].forEach(([at, hz]) => {
+    for (let i = 0, a = Math.round(at * rate); i < rate * 0.95 && a + i < x.length; i++) {
+      const t = i / rate, w = 2 * Math.PI * hz * t;
+      x[a + i] += 0.5 * Math.min(1, t / 0.01) * Math.exp(-4 * t) * (Math.sin(w) + 0.35 * Math.sin(2 * w)) * Math.min(1, (0.95 - t) / 0.05);
+    }
+  });
+  return x;
 }
 
 /** A plain WAV file, because every phone and tablet can play one (an Android recording may not play on an old iPad). */
@@ -164,6 +206,8 @@ export function cleanData(raw, media = x => x) {
       return { id: str(q.id, 40) || newId(), label: str(q.label, 40), emoji: str(q.emoji, 8) || '💙', photo: media(q.photo) || null, date: iso(q.date), answers };
     }),
     plan: list(raw.plan).filter(p => /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time || '')).map(p => ({ id: str(p.id, 40) || newId(), time: p.time, text: str(p.text, 40), days: days(p.days), date: iso(p.date) })),
+    meds: list(raw.meds).filter(m => m && /^([01]\d|2[0-3]):[0-5]\d$/.test(m.time || '')).slice(0, MAX_MEDS).map(m => ({ id: str(m.id, 40) || newId(), label: str(m.label, 40), text: str(m.text, 160), time: m.time, days: days(m.days), since: Number.isFinite(m.since) ? m.since : 0, photo: media(m.photo) || null, audio: media(m.audio) || null })),
+    doses: list(raw.doses).filter(x => x && Number.isFinite(x.due)).map(x => ({ m: str(x.m, 40), label: str(x.label, 40), due: x.due, t: Number.isFinite(x.t) ? x.t : 0 })).slice(-500),
     taps: list(raw.taps).filter(t => t && Number.isFinite(t.t)).map(t => ({ q: str(t.q, 40), t: t.t })).slice(-3000),
   };
 }
