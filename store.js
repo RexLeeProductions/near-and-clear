@@ -26,6 +26,8 @@ export async function load() {
 }
 export const loadShare = () => get('share'); // this device's side of family sharing; never part of a backup
 export const saveShare = s => put([['share', s]]);
+export const loadCode = () => get('code'); // the unlock code typed on this device; never part of a backup or family sharing
+export const saveCode = c => put([['code', c]]);
 export const save = (data, ...keys) => put((keys.length ? keys : KEYS).map(k => [k, data[k]]));
 
 const toUrl = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(b); });
@@ -67,6 +69,7 @@ export function examples() {
       { id: newId(), label: 'You are loved', text: 'You are safe, and you are loved. Everything is taken care of today.', emoji: '💙', photo: null, audio: null },
       { id: newId(), label: 'A sunny garden', text: 'Picture a sunny garden. The birds are singing, the roses are out, and there is a warm cup of tea in your hand.', emoji: '🌷', photo: null, audio: null },
     ],
+    greetings: [{ id: newId(), label: 'Hello from the family', text: 'Hello from all of us. We love you, and we are thinking of you.', emoji: '💛', photo: null, audio: null, date: '', last: 0 }],
     plan: [
       { id: newId(), time: '08:30', text: 'Breakfast', days: [], date: '' },
       { id: newId(), time: '12:00', text: 'Lunch', days: [], date: '' },

@@ -101,7 +101,7 @@ export function pieces(data, role = 'tablet') {
   }
   for (const [kind, list] of Object.entries(LISTS)) {
     if (role === 'family' && kind !== 'story' && kind !== 'greeting') continue;
-    for (const { last, by, ...v } of data[list]) out.push({ id: v.id, kind, v });
+    for (const { last, heard, by, ...v } of data[list]) out.push({ id: v.id, kind, v });
   }
   return out;
 }
@@ -119,7 +119,10 @@ export function put(data, id, kind, v, author, now) {
   const [x] = cleanData({ [list]: [{ ...v, id }] })[list]; if (!x) return [];
   const old = data[list].find(y => y.id === id);
   if ('by' in x) x.by = author;
-  if (kind === 'greeting') x.last = old ? old.last : 0;
+  if (kind === 'greeting') { // new words or a new recording make it a new greeting again
+    const same = old && old.text === x.text && (old.audio ? old.audio.size : 0) === (x.audio ? x.audio.size : 0);
+    x.last = old ? old.last : 0; x.heard = same ? old.heard : 0;
+  }
   if (kind === 'nudge') x.last = old && old.from === x.from && old.to === x.to && old.every === x.every ? old.last : now; // a new time starts from now
   if (old) Object.assign(old, x); else data[list].push(x);
   if (kind === 'question') sortQuestions(data);

@@ -135,12 +135,26 @@ export const everyText = n => (n === 60 ? 'Every hour' : n === 30 ? 'Every 30 mi
 export const MAX_GREETS = 3; // times a day
 /** The greeting time to use now, or 0. One missed by up to an hour still plays. */
 export const greetingDue = (times, last, d) => (nudgesDue(times.map(t => ({ days: [], every: 0, from: t, to: t, last })), d, 60).pop() || { due: 0 }).due;
-/** One for today's date comes first, then ones never heard, then the one heard longest ago. */
+// `last` is when a greeting last played by itself or by a tap. `heard` is when somebody was there for it: they tapped the screen.
+const heardAt = g => g.heard ?? g.last;
+/** Today's greetings still to be heard: new ones, one for today's date, and one that played today to an empty room. Today's date comes first. */
+export function waitingGreetings(all, d) {
+  const today = isoDate(d), on = t => !!t && isoDate(new Date(t)) === today;
+  const w = all.filter(g => storyReady(g) && (g.date ? g.date === today && !on(heardAt(g)) : !heardAt(g) || (on(g.last) && heardAt(g) < g.last)));
+  return [...w.filter(g => g.date), ...w.filter(g => !g.date)];
+}
+/** The others, to play again. The newest heard come first. Ones for a later date stay secret. */
+export function earlierGreetings(all, d) {
+  const w = waitingGreetings(all, d), today = isoDate(d);
+  return all.filter(g => storyReady(g) && !w.includes(g) && !(g.date > today)).sort((a, b) => Math.max(b.last, heardAt(b)) - Math.max(a.last, heardAt(a)));
+}
+/** One for today's date comes first, then ones not heard yet, then the one that played longest ago. */
 export function pickGreeting(all, d, rand = Math.random) {
   const today = isoDate(d), ready = all.filter(storyReady), heardToday = g => g.last && isoDate(new Date(g.last)) === today;
   const oldest = list => { const least = Math.min(...list.map(g => g.last)), l = list.filter(g => g.last === least); return l[Math.floor(rand() * l.length)]; };
-  const dated = ready.filter(g => g.date === today), fresh = dated.filter(g => !heardToday(g)), any = ready.filter(g => !g.date);
-  return fresh.length ? oldest(fresh) : any.length ? oldest(any) : dated.length ? oldest(dated) : null;
+  const dated = ready.filter(g => g.date === today), fresh = dated.filter(g => !g.last || !heardToday(g) || heardAt(g) < g.last), any = ready.filter(g => !g.date);
+  const wait = waitingGreetings(any, d);
+  return fresh.length ? oldest(fresh) : wait.length ? oldest(wait) : any.length ? oldest(any) : dated.length ? oldest(dated) : null;
 }
 export const EVERY = [30, 60, 90, 120, 180, 240];
 
@@ -231,7 +245,7 @@ export function cleanData(raw, media = x => x) {
     plan: list(raw.plan).filter(p => /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time || '')).map(p => ({ id: str(p.id, 40) || newId(), time: p.time, text: str(p.text, 40), days: days(p.days), date: iso(p.date) })),
     nudges: list(raw.nudges).filter(r => r && clock(r.from)).slice(0, MAX_NUDGES * 2).map(r => ({ id: id(r.id), label: str(r.label, 40), text: str(r.text, 160), emoji: str(r.emoji, 8) || '🔔', every: EVERY.includes(r.every) ? r.every : 0, from: r.from, to: /^([01]\d|2[0-3]):[0-5]\d$/.test(r.to || '') && r.to >= r.from ? r.to : r.from, days: days(r.days), last: Number.isFinite(r.last) ? r.last : 0, photo: media(r.photo) || null, audio: media(r.audio) || null })),
     stories: list(raw.stories).filter(Boolean).slice(0, MAX_SHARED).map(s => ({ id: id(s.id), by: str(s.by, 40), label: str(s.label, 40), text: str(s.text, 400), emoji: str(s.emoji, 8) || '📖', photo: media(s.photo) || null, audio: media(s.audio) || null })),
-    greetings: list(raw.greetings).filter(Boolean).slice(0, MAX_SHARED).map(g => ({ id: id(g.id), by: str(g.by, 40), last: Number.isFinite(g.last) ? g.last : 0, date: iso(g.date), label: str(g.label, 40), text: str(g.text, 400), emoji: str(g.emoji, 8) || '💬', photo: media(g.photo) || null, audio: media(g.audio) || null })),
+    greetings: list(raw.greetings).filter(Boolean).slice(0, MAX_SHARED).map(g => ({ id: id(g.id), by: str(g.by, 40), last: Number.isFinite(g.last) ? g.last : 0, heard: Number.isFinite(g.heard) ? g.heard : Number.isFinite(g.last) ? g.last : 0, date: iso(g.date), label: str(g.label, 40), text: str(g.text, 400), emoji: str(g.emoji, 8) || '💬', photo: media(g.photo) || null, audio: media(g.audio) || null })),
     taps: list(raw.taps).filter(t => t && Number.isFinite(t.t)).map(t => ({ q: str(t.q, 40), t: t.t })).slice(-3000),
   };
 }

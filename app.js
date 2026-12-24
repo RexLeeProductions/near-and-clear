@@ -1,5 +1,6 @@
 import { drawing } from './icons.js';
-import { DAYS, PARTS, MAX_QUESTIONS, dayPart, headline, timeText, dateText, planTime, spokenClock, pickAnswer, whenText, daysUntil, todaysPlan, mostAsked, MAX_STORIES, storyReady, pickStory, MAX_SHARED, MAX_GREETS, greetingDue, pickGreeting, cleanData, nudgesDue, everyText, EVERY, MAX_NUDGES, hoursOk, newId, makeGate } from './logic.js';
+import { ETSY, isUnlocked, loadUnlock, redeem } from './unlock.js';
+import { DAYS, PARTS, MAX_QUESTIONS, dayPart, headline, timeText, dateText, planTime, spokenClock, pickAnswer, whenText, daysUntil, todaysPlan, mostAsked, MAX_STORIES, storyReady, pickStory, MAX_SHARED, MAX_GREETS, greetingDue, pickGreeting, waitingGreetings, earlierGreetings, cleanData, nudgesDue, everyText, EVERY, MAX_NUDGES, hoursOk, newId, makeGate } from './logic.js';
 import { load, save, backupFile, readBackup, examples } from './store.js';
 import { SERVER, makeShare, readInvite } from './share.js';
 import { qrSvg } from './qr.js';
@@ -55,10 +56,13 @@ function drawClock() {
   document.body.classList.toggle('dim', s.dim && part === 'night' && !alarm);
   const plan = part === 'night' ? [] : todaysPlan(data.plan, d);
   const qs = data.questions.filter(q => q.label).slice(0, MAX_QUESTIONS), story = data.stories.some(storyReady);
-  const tile = (cls, pic, words, tap) => h('button', { class: cls, onclick: tap }, pic, h('span', { class: 'lbl' }, words));
+  const wait = waitingGreetings(data.greetings, d).length, hello = wait || earlierGreetings(data.greetings, d).length;
+  const tile = (cls, pic, words, tap, count) => h('button', { class: cls, 'aria-label': count ? `${words}, ${count} to hear` : null, onclick: tap }, pic, h('span', { class: 'lbl' }, words), count ? h('span', { class: 'badge' }, String(count)) : null);
   const tiles = qs.length ? h('div', { class: 'tiles' }, qs.map(q => tile('tile', picture(q), q.label, () => answer(q)))) : null;
-  const side = !story ? tiles : tiles ? h('div', { class: 'side' }, tiles, tile('story', emoji('📖'), 'Tell me a story', tellStory)) : h('div', { class: 'tiles' }, tile('tile', emoji('📖'), 'Tell me a story', tellStory));
-  root.replaceChildren(h('main', { class: `clock n${qs.length || (story ? 1 : 0)}${story && tiles ? ' has-story' : ''}` },
+  const more = cls => [story ? tile(cls, emoji('📖'), 'Tell me a story', tellStory) : null, hello ? tile(cls, emoji('💬'), 'Play today’s greetings', playGreeting, wait) : null].filter(Boolean);
+  const extras = more(tiles ? 'story' : 'tile');
+  const side = !extras.length ? tiles : tiles ? h('div', { class: 'side' }, tiles, h('div', { class: 'extras' }, extras)) : h('div', { class: 'tiles' }, extras);
+  root.replaceChildren(h('main', { class: `clock n${qs.length || extras.length}${extras.length && tiles ? ' has-story' : ''}` },
     h('button', { class: 'face', 'aria-label': 'Say the day and time', onclick: () => sayClock() },
       sky(d),
       h('span', { class: 'day' }, head.day),
@@ -88,7 +92,11 @@ function fitAll() {
     const l = t.querySelector('.lbl'), css = getComputedStyle(t), room = (t.clientHeight - parseFloat(css.paddingTop) * 2) * (css.flexDirection === 'row' ? 1 : 0.46);
     fit(t, () => l.offsetHeight > room || l.scrollWidth > l.clientWidth + 1);
   }
-  if (box) { const x = box.querySelector('.ans-txt'); fit(box, () => spills(x)); }
+  const extras = $('.extras'); // both bottom buttons keep the same size of words, on two lines at most and never split inside a word
+  if (extras) fit(extras, () => [...extras.querySelectorAll('.lbl')].some(l => l.scrollWidth > l.clientWidth + 1 || l.offsetHeight > parseFloat(getComputedStyle(l).fontSize) * 2.6));
+  for (const p of document.querySelectorAll('.pick')) fit(p, () => spills(p));
+  const said = box && box.querySelector('.ans-txt');
+  if (said) { const x = said; fit(box, () => spills(x)); }
 }
 addEventListener('resize', fitAll);
 
@@ -112,11 +120,34 @@ const heard = []; // stories already told, so none comes round again too soon
 function tellStory() {
   if ($('.answer')) return;
   const s = pickStory(data.stories, heard); if (!s) return;
-  showAnswer({ pic: picture(s), title: from(s) || (s.text ? s.label : ''), lines: [s.text || s.label || 'A story for you'], sound: { audio: s.audio, text: s.text }, longest: 240000, more: data.stories.filter(storyReady).length > 1 });
+  showAnswer({ pic: picture(s), title: from(s) || (s.text ? s.label : ''), lines: [s.text || s.label || 'A story for you'], sound: { audio: s.audio, text: s.text }, longest: 240000, more: data.stories.filter(storyReady).length > 1 ? ['Another story', tellStory] : null });
+}
+
+/** Each tap plays one greeting and takes one off the red number. With none left, it offers the earlier ones. */
+function playGreeting() {
+  if ($('.answer')) return;
+  const [g] = waitingGreetings(data.greetings, now());
+  if (g) hearGreeting(g); else earlierOnes();
+}
+function hearGreeting(g) {
+  g.last = g.heard = now().getTime(); keep('greetings'); drawn = ''; draw();
+  showAnswer({ pic: picture(g), title: from(g) || (g.text ? g.label : ''), lines: [g.text || g.label || 'A greeting for you'], sound: { audio: g.audio, text: g.text }, longest: 240000, bar: true,
+    more: waitingGreetings(data.greetings, now()).length ? ['Next greeting', playGreeting] : null });
+}
+const SHOWN = 6;
+function earlierOnes(at = 0) {
+  const all = earlierGreetings(data.greetings, now()), page = all.slice(at, at + SHOWN); if (!page.length) return;
+  const close = () => { clearTimeout(timer); box.remove(); };
+  const box = h('div', { class: 'answer picker', role: 'dialog', 'aria-label': 'Earlier greetings' },
+    h('p', { class: 'ans-q' }, 'Tap one to hear it again'),
+    h('div', { class: 'picks' }, page.map(g => h('button', { class: 'pick', onclick: () => { close(); hearGreeting(g); } }, picture(g), h('span', {}, h('b', {}, from(g) || g.label || 'A greeting'), from(g) && g.label ? h('small', {}, g.label) : null)))),
+    h('div', { class: 'ans-btns' }, all.length > SHOWN ? h('button', { class: 'big', onclick: () => { close(); earlierOnes(at + SHOWN < all.length ? at + SHOWN : 0); } }, 'Show others') : null, h('button', { class: 'big ok', onclick: close }, 'Back to the clock')));
+  const timer = setTimeout(close, 60000); // goes back by itself after a minute
+  document.body.append(box); fitAll();
 }
 
 /** With `bar`, a bar fills for 6 seconds once the voice has finished, then the clock comes back. Otherwise it waits 20 seconds. */
-function showAnswer({ pic, title, lines, sound, longest = 90000, more = false, bar = false }) {
+function showAnswer({ pic, title, lines, sound, longest = 90000, more = null, bar = false }) {
   let timer;
   const filling = bar ? h('div', { class: 'ans-bar', 'aria-hidden': 'true' }, h('i')) : null;
   const close = () => { clearTimeout(timer); hush(); box.remove(); };
@@ -136,7 +167,7 @@ function showAnswer({ pic, title, lines, sound, longest = 90000, more = false, b
       lines.filter(Boolean).map((t, i) => h('p', { class: i ? 'ans-when' : 'ans-a' }, t)),
       h('div', { class: 'ans-btns' },
         canPlay ? h('button', { class: 'big', onclick: play }, 'Hear it again') : null,
-        more ? h('button', { class: 'big', onclick: () => { close(); tellStory(); } }, 'Another story') : null,
+        more ? h('button', { class: 'big', onclick: () => { close(); more[1](); } }, more[0]) : null,
         h('button', { class: 'big ok', onclick: close }, 'OK'))), filling);
   document.body.append(box);
   fitAll();
@@ -149,14 +180,14 @@ let alarm = null; // the reminder on screen now
 
 /** A gentle reminder: it chimes once and clears itself after 5 minutes. With no `due` time it is only a try-out. */
 function nudge(r, due, title = r.label, seen = () => { r.last = due; keep('nudges'); }) {
-  const opened = Date.now(), words = r.text || r.label || 'Here is a little reminder.';
+  const opened = Date.now(), words = r.text || r.label || 'Here is a little reminder.'; let there = false; // has anybody touched it?
   const shut = () => { hush(); box.remove(); alarm = null; drawn = ''; };
   const play = async () => { box.classList.add('talking'); await ring({ audio: r.audio, text: words }, data.settings.speak); box.classList.remove('talking'); };
-  const done = () => { shut(); if (due) { seen(); draw(); } };
+  const done = () => { shut(); if (due) { seen(there); draw(); } };
   const box = h('div', { class: 'answer', role: 'alertdialog', 'aria-label': 'Reminder' },
     h('div', { class: 'ans-pic' }, picture(r)),
     h('div', { class: 'ans-txt' }, title && title !== words ? h('p', { class: 'ans-q' }, title) : null, h('p', { class: 'ans-a' }, words),
-      h('div', { class: 'ans-btns' }, h('button', { class: 'big', onclick: play }, 'Hear it again'), h('button', { class: 'big ok', onclick: () => { if (Date.now() - opened > 1500) done(); } }, 'OK'))));
+      h('div', { class: 'ans-btns' }, h('button', { class: 'big', onclick: () => { there = true; play(); } }, 'Hear it again'), h('button', { class: 'big ok', onclick: () => { if (Date.now() - opened > 1500) { there = true; done(); } } }, 'OK'))));
   alarm = { due, shut, done, until: opened + 5 * 60000 };
   document.body.classList.remove('dim'); document.body.append(box);
   fitAll(); play();
@@ -169,7 +200,7 @@ function checkReminders() {
   const next = nudgesDue(data.nudges, now())[0];
   if (next) return nudge(next.r, next.due);
   const due = greetingDue(data.settings.greets, data.settings.greetLast, now()), g = due && pickGreeting(data.greetings, now());
-  if (g) nudge(g, due, from(g) || g.label, () => { data.settings.greetLast = due; g.last = now().getTime(); keep('settings', 'greetings'); });
+  if (g) nudge(g, due, from(g) || g.label, there => { data.settings.greetLast = due; g.last = now().getTime(); if (there) g.heard = g.last; /* otherwise it waits behind the greetings button */ keep('settings', 'greetings'); });
 }
 
 // ---------- the way into family settings: hold the corner, then tap three numbers ----------
@@ -240,16 +271,31 @@ function agree() {
     data.settings.setupDone && !share.phone ? h('button', { class: 'btn wide', onclick: () => go('clock') }, 'Back to the clock') : null);
 }
 
+const logo = () => svg('<svg viewBox="0 0 512 512" width="96"><rect width="512" height="512" rx="110" fill="#1f4e5f"/><path d="M116 236a140 140 0 0 1 280 0v18a140 140 0 0 1-140 140h-34l-74 50 12-74a140 140 0 0 1-44-102z" fill="#fdf6e9"/><path d="M256 162v82l54 34" fill="none" stroke="#1f4e5f" stroke-width="26" stroke-linecap="round"/></svg>');
+const joinButton = () => (SERVER ? h('button', { class: 'btn wide', onclick: () => { joining = {}; drawn = ''; draw(); scrollTo(0, 0); } }, 'Join a family') : null);
+/** Asked once, before the first set-up. Family phones join with an invitation instead. */
+function unlockPage() {
+  const box = h('input', { type: 'text', class: 'code', maxLength: 40, placeholder: 'NEAR-XXXX-XXXX-XXXX', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, onkeydown: e => { if (e.key === 'Enter') go1.click(); } });
+  const go1 = h('button', { class: 'btn primary wide', onclick: e => {
+    if (!box.value.trim()) return toast('Type the code from your instruction sheet.');
+    busyWith(e, async () => { if (!await redeem(box.value)) throw new Error('That code doesn’t match. Please check each letter and number.'); drawn = ''; draw(); scrollTo(0, 0); toast('Unlocked. Thank you!'); });
+  } }, 'Unlock');
+  return h('section', { class: 'page welcome' }, logo(),
+    h('h1', {}, 'Near & Clear'), h('p', { class: 'lead' }, 'A calm day clock that answers in your voice.'),
+    h('div', { class: 'card' }, field('Your unlock code', box, 'It is on page 1 of the instruction sheet that came with your Etsy purchase. You only need it once on each device.'), go1),
+    SERVER ? h('div', { class: 'card' }, h('p', {}, h('b', {}, 'Were you invited by family? '), 'You don’t need a code.'), joinButton()) : null,
+    h('p', { class: 'fine' }, 'Don’t have Near & Clear yet? ', h('a', { href: ETSY, target: '_blank', rel: 'noopener' }, 'Get it on Etsy'), '.'));
+}
 function welcome() {
   return h('section', { class: 'page welcome' },
-    svg('<svg viewBox="0 0 512 512" width="96"><rect width="512" height="512" rx="110" fill="#1f4e5f"/><path d="M116 236a140 140 0 0 1 280 0v18a140 140 0 0 1-140 140h-34l-74 50 12-74a140 140 0 0 1-44-102z" fill="#fdf6e9"/><path d="M256 162v82l54 34" fill="none" stroke="#1f4e5f" stroke-width="26" stroke-linecap="round"/></svg>'),
+    logo(),
     h('h1', {}, 'Near & Clear'), h('p', { class: 'lead' }, 'A calm day clock that answers in your voice.'),
     h('div', { class: 'card' }, h('ol', {},
       h('li', {}, 'Add up to six questions they often ask.'), h('li', {}, 'Record your answer to each one, and add a photo.'), h('li', {}, 'Record a few happy stories or comforting words.'), h('li', {}, 'Leave the tablet plugged in where they sit.'))),
-    h('button', { class: 'btn primary wide', onclick: async () => { Object.assign(data, examples()); data.settings.setupDone = true; await keep(); go('family'); toast('These are only examples. Tap one to make it yours.'); } }, 'Start with examples'),
+    h('button', { class: 'btn primary wide', onclick: async () => { Object.assign(data, examples()); data.settings.setupDone = true; data.settings.greetLast = now().getTime(); /* greetings start from the next greeting time */ await keep(); go('family'); toast('These are only examples. Tap one to make it yours.'); } }, 'Start with examples'),
     h('button', { class: 'btn wide', onclick: async () => { data.settings.setupDone = true; await keep(); go('family'); } }, 'Start empty'),
     h('label', { class: 'btn wide' }, 'Restore a backup', restoreInput()),
-    SERVER ? h('button', { class: 'btn wide', onclick: () => { joining = {}; drawn = ''; draw(); scrollTo(0, 0); } }, 'Join a family') : null,
+    joinButton(),
     h('p', { class: 'fine' }, 'Everything stays on this device unless you turn on family sharing. Near & Clear is not an emergency alarm.'));
 }
 
@@ -280,7 +326,7 @@ function family() {
         : h('p', { class: 'fine' }, 'Six is the most, so the buttons stay big.'))),
 
     h('div', { class: 'card' }, h('h2', {}, 'Daily greetings'),
-      h('p', { class: 'fine' }, 'A short hello that plays by itself, once at each greeting time. New ones play first.'),
+      h('p', { class: 'fine' }, 'A short hello that plays by itself, once at each greeting time. New ones play first. Any that nobody was there to hear wait behind the “Play today’s greetings” button, which shows how many in red.'),
       full ? h('div', {}, s.greets.map((t, i) => h('div', { class: 'greet' }, h('input', { type: 'time', value: t, 'aria-label': 'Greeting time', onchange: e => { const v = e.target.value.slice(0, 5); if (!v || s.greets.includes(v)) { e.target.value = t; return; } s.greets[i] = v; s.greets.sort(); s.greetLast = d.getTime(); keep('settings'); redraw(); } }),
         h('button', { class: 'icon', 'aria-label': 'Remove this time', onclick: () => { s.greets.splice(i, 1); keep('settings'); redraw(); } }, '✕'))),
         s.greets.length < MAX_GREETS ? h('button', { class: 'btn', onclick: () => { s.greets.push(['09:00', '13:00', '18:00', '10:00'].find(t => !s.greets.includes(t))); s.greets.sort(); s.greetLast = d.getTime(); keep('settings'); redraw(); } }, '+ Add a greeting time') : null)
@@ -359,7 +405,7 @@ function voiceList(key, ideas, most) {
       from(x) || x.date ? h('small', { class: past ? 'warn' : '' }, [from(x), x.date && (past ? 'Its date has passed' : 'Only on ' + x.date)].filter(Boolean).join('. ')) : null,
       h('small', { class: x.audio ? '' : 'warn' }, x.audio ? 'Voice recorded' : x.text ? 'Not recorded yet. A computer voice reads it.' : 'Empty, so it won’t play yet')))); })),
     data[key].length < room ? h('div', {}, h('p', {}, h('b', {}, 'Ideas to add:')), h('div', { class: 'chips' }, ideas.map(([emoji, label]) => h('button', { class: 'chip', onclick: async () => {
-      const x = { id: newId(), by: share.id, label, text: '', emoji, photo: null, audio: null, ...(key === 'greetings' ? { date: '', last: 0 } : {}) };
+      const x = { id: newId(), by: share.id, label, text: '', emoji, photo: null, audio: null, ...(key === 'greetings' ? { date: '', last: 0, heard: 0 } : {}) };
       data[key].push(x); await keep(key); go(key === 'stories' ? 'story' : 'greeting', x.id);
     } }, mini(emoji), label || 'Something else')))) : h('p', { class: 'fine' }, `${room} is the most.`)];
 }
@@ -368,8 +414,11 @@ function voicePage() {
   const greeting = view === 'greeting', key = greeting ? 'greetings' : 'stories', what = greeting ? 'greeting' : 'story', x = data[key].find(s => s.id === editing);
   if (!x) return family();
   const show = () => showAnswer({ pic: picture(x), title: from(x) || (x.text ? x.label : ''), lines: [x.text || x.label || 'Something nice for you'], sound: x, longest: 240000 });
+  let voice = x.audio;
   const label = h('span'), hint = h('span'); // these words are needed only while there is no recording
   const words = () => {
+    if (greeting && x.audio && x.audio !== voice) { x.heard = 0; keepSoon(key); } // a new recording is a new greeting
+    voice = x.audio;
     label.textContent = x.audio ? 'Words on the screen (optional)' : `Type your ${what} here if you don’t record it`;
     hint.textContent = x.audio ? 'Your recording plays, and these words show on the screen.' : 'A computer voice will read these words aloud, and they show on the screen.';
   };
@@ -633,7 +682,7 @@ document.addEventListener('contextmenu', e => { if (view === 'clock') e.preventD
 const redraw = () => { const y = scrollY; drawn = ''; draw(); scrollTo(0, y); };
 function draw() {
   if (joining) { if (drawn !== 'join') { drawn = 'join'; root.style.transform = ''; document.body.classList.add('settings'); document.body.classList.remove('dim'); document.body.dataset.part = 'morning'; corner.hidden = true; root.replaceChildren(joinPage()); } return; }
-  if (!data.settings.setupDone) { document.body.classList.add('settings'); corner.hidden = true; const first = data.settings.agreed ? 'welcome' : 'agree'; if (drawn !== first) { drawn = first; root.replaceChildren(first === 'agree' ? agree() : welcome()); } return; }
+  if (!data.settings.setupDone) { document.body.classList.add('settings'); corner.hidden = true; const first = !isUnlocked() ? 'unlock' : data.settings.agreed ? 'welcome' : 'agree'; if (drawn !== first) { drawn = first; root.replaceChildren(first === 'unlock' ? unlockPage() : first === 'agree' ? agree() : welcome()); } return; }
   if (view === 'clock') {
     const d = now(), key = d.toDateString() + d.getHours() + ':' + d.getMinutes();
     if (key === drawn) return;
@@ -651,7 +700,7 @@ function draw() {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 (async () => {
-  try { data = await load(); await share.load(); } catch (e) {
+  try { data = await load(); await share.load(); await loadUnlock(); } catch (e) {
     root.replaceChildren(h('section', { class: 'page' }, h('h1', {}, 'Near & Clear can’t open its storage'), h('p', {}, 'Private browsing blocks it. Open Near & Clear in a normal Safari or Chrome window. (' + e.message + ')')));
     return;
   }
