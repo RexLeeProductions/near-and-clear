@@ -1,3 +1,4 @@
+import { drawing } from './icons.js';
 import { DAYS, PARTS, MAX_QUESTIONS, dayPart, headline, timeText, dateText, planTime, spokenClock, pickAnswer, whenText, daysUntil, todaysPlan, mostAsked, MAX_STORIES, storyReady, pickStory, MAX_SHARED, MAX_GREETS, greetingDue, pickGreeting, cleanData, nudgesDue, everyText, EVERY, MAX_NUDGES, hoursOk, newId, makeGate } from './logic.js';
 import { load, save, backupFile, readBackup, examples } from './store.js';
 import { SERVER, makeShare, readInvite } from './share.js';
@@ -45,7 +46,7 @@ function sky(d) {
   const body = night
     ? `<path d="M${x + 5} ${y - 13}a14 14 0 1 0 9 20a11 11 0 0 1-9-20z" fill="var(--sun)"/>`
     : `<circle cx="${x}" cy="${y}" r="20" fill="var(--sun)" opacity=".25"/><circle cx="${x}" cy="${y}" r="13" fill="var(--sun)"/>`;
-  return svg(`<svg viewBox="0 0 400 100"><path d="M20 92A180 74 0 0 1 380 92" fill="none" stroke="var(--line)" stroke-width="3" stroke-dasharray="1 9" stroke-linecap="round"/><path d="M4 92H396" stroke="var(--line)" stroke-width="3" stroke-linecap="round"/>${body}</svg>`, 'sky');
+  return svg(`<svg viewBox="0 0 400 100"><path d="M20 92A180 74 0 0 1 380 92" fill="none" stroke="var(--line)" stroke-width="2.5" stroke-dasharray="1 8" stroke-linecap="round"/><path d="M4 92H396" stroke="var(--line)" stroke-width="2" stroke-linecap="round"/>${body}</svg>`, 'sky');
 }
 
 function drawClock() {
@@ -69,14 +70,9 @@ function drawClock() {
   if ((data.nudges.length || data.greetings.length) && !bellReady()) root.append(h('div', { class: 'wake' }, 'Touch the screen once to turn on reminder sounds'));
   fitAll();
 }
-/** An emoji drawn as a picture, so it scales to any space. */
-function emoji(ch) {
-  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), t = document.createElementNS(NS, 'text');
-  s.setAttribute('viewBox', '0 0 100 100');
-  for (const [k, v] of [['x', 50], ['y', 53], ['font-size', 78], ['text-anchor', 'middle'], ['dominant-baseline', 'central']]) t.setAttribute(k, v);
-  t.textContent = ch; s.append(t);
-  return h('span', { class: 'pic emo', 'aria-hidden': 'true' }, s);
-}
+/** The picture for an emoji (see icons.js). It scales to any space. */
+const emoji = ch => h('span', { class: 'pic emo', 'aria-hidden': 'true' }, drawing(ch));
+const mini = ch => h('span', { class: 'mini', 'aria-hidden': 'true' }, drawing(ch));
 const picture = q => (q.photo ? h('img', { class: 'pic', src: urlOf(q.photo), alt: '', draggable: false }) : emoji(q.emoji));
 
 /** Shrink an element's words, a little at a time, until they fit. */
@@ -99,7 +95,7 @@ addEventListener('resize', fitAll);
 function sayClock() {
   if ($('.answer')) return;
   const d = now(), head = headline(d, data.settings.hours);
-  showAnswer({ pic: emoji(dayPart(d, data.settings.hours) === 'night' ? '🌙' : '☀️'), title: '', lines: [head.day + (/^Night/.test(head.day) ? '' : ' ' + head.part.toLowerCase()), dateText(d), timeText(d, data.settings.hour24)], sound: { text: spokenClock(d, data.settings) } });
+  showAnswer({ pic: emoji(dayPart(d, data.settings.hours) === 'night' ? '🌙' : '☀️'), title: '', lines: [head.day + (/^Night/.test(head.day) ? '' : ' ' + head.part.toLowerCase()), dateText(d), timeText(d, data.settings.hour24)], sound: { text: spokenClock(d, data.settings) }, longest: 25000, bar: true });
 }
 
 function answer(q) {
@@ -119,16 +115,18 @@ function tellStory() {
   showAnswer({ pic: picture(s), title: from(s) || (s.text ? s.label : ''), lines: [s.text || s.label || 'A story for you'], sound: { audio: s.audio, text: s.text }, longest: 240000, more: data.stories.filter(storyReady).length > 1 });
 }
 
-function showAnswer({ pic, title, lines, sound, longest = 90000, more = false }) {
+/** With `bar`, a bar fills for 6 seconds once the voice has finished, then the clock comes back. Otherwise it waits 20 seconds. */
+function showAnswer({ pic, title, lines, sound, longest = 90000, more = false, bar = false }) {
   let timer;
+  const filling = bar ? h('div', { class: 'ans-bar', 'aria-hidden': 'true' }, h('i')) : null;
   const close = () => { clearTimeout(timer); hush(); box.remove(); };
   const play = async () => {
-    clearTimeout(timer); box.classList.add('talking');
+    clearTimeout(timer); box.classList.add('talking'); filling?.classList.remove('on');
     timer = setTimeout(close, longest);
     const finished = await say(sound, data.settings.speak);
     if (!finished) return; // replaced by a newer sound
     box.classList.remove('talking');
-    clearTimeout(timer); timer = setTimeout(close, 20000); // go back to the clock by itself
+    clearTimeout(timer); if (filling && filling.offsetWidth) filling.classList.add('on'); /* measuring it makes the bar start again from empty */ timer = setTimeout(close, bar ? 6000 : 20000); // go back to the clock by itself
   };
   const canPlay = sound.audio || (data.settings.speak && window.speechSynthesis);
   const box = h('div', { class: 'answer', role: 'dialog', 'aria-label': title || 'Day and time' },
@@ -139,7 +137,7 @@ function showAnswer({ pic, title, lines, sound, longest = 90000, more = false })
       h('div', { class: 'ans-btns' },
         canPlay ? h('button', { class: 'big', onclick: play }, 'Hear it again') : null,
         more ? h('button', { class: 'big', onclick: () => { close(); tellStory(); } }, 'Another story') : null,
-        h('button', { class: 'big ok', onclick: close }, 'OK'))));
+        h('button', { class: 'big ok', onclick: close }, 'OK'))), filling);
   document.body.append(box);
   fitAll();
   play();
@@ -307,7 +305,7 @@ function family() {
       data.nudges.length < MAX_NUDGES ? h('div', {}, h('p', {}, h('b', {}, 'Add one:')), h('div', { class: 'chips' }, NUDGES.map(([emoji, label, text, every, from, to]) => h('button', { class: 'chip', onclick: async () => {
         const r = { id: newId(), label, text, emoji, every, from, to, days: [], last: now().getTime(), photo: null, audio: null };
         data.nudges.push(r); await keep('nudges'); go('nudge', r.id);
-      } }, `${emoji} ${label || 'Something else'}`)))) : h('p', { class: 'fine' }, 'Eight is the most.'),
+      } }, mini(emoji), label || 'Something else')))) : h('p', { class: 'fine' }, 'Eight is the most.'),
       h('p', { class: 'fine warnbox' }, 'Reminders only work while Near & Clear is open with the screen on and the volume up, and they can fail. Don’t rely on them for anything where a missed reminder could cause harm.'))),
 
     only(!phone, () => h('div', { class: 'card' }, h('h2', {}, 'Asked most this week'),
@@ -363,7 +361,7 @@ function voiceList(key, ideas, most) {
     data[key].length < room ? h('div', {}, h('p', {}, h('b', {}, 'Ideas to add:')), h('div', { class: 'chips' }, ideas.map(([emoji, label]) => h('button', { class: 'chip', onclick: async () => {
       const x = { id: newId(), by: share.id, label, text: '', emoji, photo: null, audio: null, ...(key === 'greetings' ? { date: '', last: 0 } : {}) };
       data[key].push(x); await keep(key); go(key === 'stories' ? 'story' : 'greeting', x.id);
-    } }, `${emoji} ${label || 'Something else'}`)))) : h('p', { class: 'fine' }, `${room} is the most.`)];
+    } }, mini(emoji), label || 'Something else')))) : h('p', { class: 'fine' }, `${room} is the most.`)];
 }
 
 function voicePage() {
@@ -507,7 +505,7 @@ function nudgePage() {
       r.every ? h('div', { class: 'grid4' }, field('First one', time('from')), field('No later than', time('to'))) : field('Time', time('from')),
       h('p', {}, h('b', {}, 'Days'), ' (none chosen means every day)'), chips(DAY_CHIPS, r.days, moved),
       photoRow(r, 'nudges'),
-      r.photo ? null : h('div', { class: 'chips emoji' }, NUDGE_EMOJI.map(x => h('button', { class: 'chip' + (r.emoji === x ? ' on' : ''), 'aria-label': 'Picture ' + x, onclick: () => { r.emoji = x; keep('nudges'); redraw(); } }, x)))),
+      r.photo ? null : h('div', { class: 'chips emoji' }, NUDGE_EMOJI.map(x => h('button', { class: 'chip' + (r.emoji === x ? ' on' : ''), 'aria-label': 'Picture ' + x, onclick: () => { r.emoji = x; keep('nudges'); redraw(); } }, mini(x))))),
     h('div', { class: 'card' },
       field('Words on the screen', h('textarea', { rows: 2, value: r.text, maxLength: 160, placeholder: 'Place your text here', oninput: e => { r.text = e.target.value.trim(); keep('nudges'); } }), 'Visitors can see this too, so keep private things gently worded.'),
       recSlot(r, 'nudges')),
@@ -529,7 +527,7 @@ function question() {
       field('What do they ask?', label, 'Use their own words.'),
       q.label ? null : h('div', { class: 'chips' }, IDEAS.map(t => h('button', { class: 'chip', onclick: () => { q.label = t; keep('questions'); redraw(); } }, t))),
       photoRow(q, 'questions'),
-      q.photo ? null : h('div', { class: 'chips emoji' }, EMOJI.map(x => h('button', { class: 'chip' + (q.emoji === x ? ' on' : ''), 'aria-label': 'Picture ' + x, onclick: () => { q.emoji = x; keep('questions'); redraw(); } }, x)))),
+      q.photo ? null : h('div', { class: 'chips emoji' }, EMOJI.map(x => h('button', { class: 'chip' + (q.emoji === x ? ' on' : ''), 'aria-label': 'Picture ' + x, onclick: () => { q.emoji = x; keep('questions'); redraw(); } }, mini(x))))),
 
     q.answers.map((a, i) => answerCard(q, a, i)),
     h('button', { class: 'btn', onclick: () => { q.answers.push({ id: newId(), text: '', parts: [], days: [], audio: null }); keep('questions'); redraw(); } }, '+ Add an answer for a certain time or day'),
