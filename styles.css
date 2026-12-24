@@ -42,12 +42,17 @@ img.pic { object-fit: cover; border-radius: 2.6vmin; pointer-events: none; }
 .lbl, .ans-a { text-wrap: balance; }
 .lbl { flex: none; font-weight: 800; font-size: calc(var(--u0) * 3.4 * var(--k, 1)); line-height: 1.12; text-align: center; max-width: 100%; overflow-wrap: break-word; }
 
+.side { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 2.4vmin; }
+.story { background: var(--tile); border: 3px solid var(--line); border-radius: 4vmin; padding: 1vmin 2vmin; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 2vmin; box-shadow: 0 .7vmin 0 var(--line); }
+.story .emo { flex: none; width: calc(var(--u0) * 6.4); height: calc(var(--u0) * 6.4); } body.dim .story .emo { opacity: .45; }
+
 @media (orientation: portrait) {
   .clock { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); --u0: min(1.55vw, .92vh); }
   .clock.n0 { grid-template-rows: 1fr; --u0: min(1.9vw, 1.3vh); }
   .n5 .tiles, .n6 .tiles { grid-template-columns: 1fr 1fr; }
   .n2 .tiles { grid-template-columns: 1fr; }
   .clock.n3, .clock.n4, .clock.n5, .clock.n6 { --u0: min(1.5vw, .8vh); }
+  .has-story .face { --u: calc(var(--u0) * .8 * var(--k, 1)); } .has-story .story { padding: .5vmin 2vmin; } .has-story .story .emo { width: calc(var(--u0) * 4.6); height: calc(var(--u0) * 4.6); }
   .n1 .tile, .n2 .tile, .n5 .tile, .n6 .tile { flex-direction: row; gap: 2vmin; }
   .n1 .tile .pic, .n2 .tile .pic, .n5 .tile .pic, .n6 .tile .pic { flex: 0 0 38%; width: 38%; height: 100%; max-height: 100%; }
   .n1 .lbl, .n2 .lbl, .n5 .lbl, .n6 .lbl { flex: 1 1 0; min-width: 0; }

@@ -131,6 +131,20 @@ export function nudgesDue(nudges, d) {
 export const everyText = n => (n === 60 ? 'Every hour' : n === 30 ? 'Every 30 minutes' : n === 90 ? 'Every hour and a half' : `Every ${n / 60} hours`);
 export const EVERY = [30, 60, 90, 120, 180, 240];
 
+// ---------- stories ----------
+
+export const MAX_STORIES = 10;
+export const storyReady = s => !!(s.audio || s.text);
+/** A story at random, but never one again until all have been heard, and never the same one twice in a row. `heard` is changed. */
+export function pickStory(stories, heard, rand = Math.random) {
+  const ready = stories.filter(storyReady), last = heard[heard.length - 1];
+  let left = ready.filter(s => !heard.includes(s.id));
+  if (!left.length) { heard.length = 0; left = ready.length > 1 ? ready.filter(s => s.id !== last) : ready; }
+  const s = left[Math.floor(rand() * left.length)] || null;
+  if (s) heard.push(s.id);
+  return s;
+}
+
 /** How often each question was tapped in the last 7 days, most first. */
 export function mostAsked(taps, questions, now) {
   const since = now - 7 * 864e5, n = {};
@@ -202,6 +216,7 @@ export function cleanData(raw, media = x => x) {
     }),
     plan: list(raw.plan).filter(p => /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time || '')).map(p => ({ id: str(p.id, 40) || newId(), time: p.time, text: str(p.text, 40), days: days(p.days), date: iso(p.date) })),
     nudges: list(raw.nudges).filter(r => r && /^([01]\d|2[0-3]):[0-5]\d$/.test(r.from || '')).slice(0, MAX_NUDGES).map(r => ({ id: str(r.id, 40) || newId(), label: str(r.label, 40), text: str(r.text, 160), emoji: str(r.emoji, 8) || '🔔', every: EVERY.includes(r.every) ? r.every : 0, from: r.from, to: /^([01]\d|2[0-3]):[0-5]\d$/.test(r.to || '') && r.to >= r.from ? r.to : r.from, days: days(r.days), last: Number.isFinite(r.last) ? r.last : 0, photo: media(r.photo) || null, audio: media(r.audio) || null })),
+    stories: list(raw.stories).filter(Boolean).slice(0, MAX_STORIES).map(s => ({ id: str(s.id, 40) || newId(), label: str(s.label, 40), text: str(s.text, 400), emoji: str(s.emoji, 8) || '📖', photo: media(s.photo) || null, audio: media(s.audio) || null })),
     taps: list(raw.taps).filter(t => t && Number.isFinite(t.t)).map(t => ({ q: str(t.q, 40), t: t.t })).slice(-3000),
   };
 }

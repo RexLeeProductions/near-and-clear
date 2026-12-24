@@ -3,9 +3,10 @@ import { tidySound, wavBytes, chimeSound } from './logic.js';
 
 export const MAX_SECONDS = 30;
 const RATE = 24000;
+export const STORY = { max: 120, rate: 16000 }; // stories are longer, so they are stored a little smaller
 
 /** Start recording. Returns { stop() -> Promise<Blob>, cancel() }. onEnd fires if the time limit stops it. */
-export async function startRecording(onEnd) {
+export async function startRecording(onEnd, max = MAX_SECONDS, rate = RATE) {
   if (!navigator.mediaDevices || !window.MediaRecorder) throw new Error('This browser cannot record. Update the tablet, or open Near & Clear in Safari or Chrome.');
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); }
@@ -22,21 +23,21 @@ export async function startRecording(onEnd) {
   done.catch(() => {});
   const end = () => { if (rec.state !== 'inactive') rec.stop(); };
   rec.start();
-  limit = setTimeout(() => { if (rec.state !== 'inactive') onEnd(); }, MAX_SECONDS * 1000);
-  return { stop: async () => { end(); return polish(await done); }, cancel: end };
+  limit = setTimeout(() => { if (rec.state !== 'inactive') onEnd(); }, max * 1000);
+  return { stop: async () => { end(); return polish(await done, rate); }, cancel: end };
 }
 
 /** Trim silence, even out the loudness and store as WAV so it plays on any device. */
-export async function polish(blob) {
+export async function polish(blob, rate = RATE) {
   const AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
   try {
     const raw = await blob.arrayBuffer();
     const buf = await new Promise((ok, no) => { const p = ctx.decodeAudioData(raw, ok, no); if (p && p.catch) p.catch(no); });
-    const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(buf.duration * RATE)), RATE), src = off.createBufferSource();
+    const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(buf.duration * rate)), rate), src = off.createBufferSource();
     src.buffer = buf; src.connect(off.destination); src.start();
-    const x = tidySound((await off.startRendering()).getChannelData(0), RATE);
+    const x = tidySound((await off.startRendering()).getChannelData(0), rate);
     if (!x) throw new Error('Nothing was heard. Hold the tablet closer and try again.');
-    return new Blob([wavBytes(x, RATE)], { type: 'audio/wav' });
+    return new Blob([wavBytes(x, rate)], { type: 'audio/wav' });
   } catch (e) {
     if (/^Nothing/.test(e.message)) throw e;
     if (!blob.size) throw new Error('Nothing was recorded. Please try again.');

@@ -18,7 +18,7 @@ async function put(pairs) {
   });
 }
 
-const KEYS = ['settings', 'questions', 'plan', 'nudges', 'taps'];
+const KEYS = ['settings', 'questions', 'plan', 'nudges', 'stories', 'taps'];
 export async function load() {
   const vals = await Promise.all(KEYS.map(get)), raw = {};
   KEYS.forEach((k, i) => { raw[k] = vals[i]; });
@@ -40,8 +40,8 @@ export async function backupFile(data) {
     answers: await Promise.all(q.answers.map(async a => ({ ...a, audio: a.audio ? await toUrl(a.audio) : null }))),
   })));
   const media = x => Promise.all(x.map(async m => ({ ...m, photo: m.photo ? await toUrl(m.photo) : null, audio: m.audio ? await toUrl(m.audio) : null })));
-  const nudges = await media(data.nudges);
-  return new Blob([JSON.stringify({ app: 'near-and-clear', version: 1, ...data, questions, nudges })], { type: 'application/json' });
+  const nudges = await media(data.nudges), stories = await media(data.stories);
+  return new Blob([JSON.stringify({ app: 'near-and-clear', version: 1, ...data, questions, nudges, stories })], { type: 'application/json' });
 }
 export function readBackup(text) {
   let raw;
@@ -60,6 +60,10 @@ export function examples() {
       q('Where am I?', '🏠', a('You are at home, safe and sound.')),
       q('When do we eat?', '🍽️', a('There is always something good to eat. Just ask.'), a('Lunch is at noon.', ['morning']), a('Supper is at half past five.', ['afternoon']), a('We have had supper. Breakfast is in the morning.', ['night'])),
       q('What do I do now?', '💙', a('There is nothing you need to do. You can sit and relax.')),
+    ],
+    stories: [
+      { id: newId(), label: 'You are loved', text: 'You are safe, and you are loved. Everything is taken care of today.', emoji: '💙', photo: null, audio: null },
+      { id: newId(), label: 'A sunny garden', text: 'Picture a sunny garden. The birds are singing, the roses are out, and there is a warm cup of tea in your hand.', emoji: '🌷', photo: null, audio: null },
     ],
     plan: [
       { id: newId(), time: '08:30', text: 'Breakfast', days: [], date: '' },

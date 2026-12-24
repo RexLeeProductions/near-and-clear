@@ -1,6 +1,6 @@
-import { DAYS, PARTS, MAX_QUESTIONS, dayPart, headline, timeText, dateText, planTime, spokenClock, pickAnswer, whenText, daysUntil, todaysPlan, mostAsked, nudgesDue, everyText, EVERY, MAX_NUDGES, hoursOk, newId, makeGate } from './logic.js';
+import { DAYS, PARTS, MAX_QUESTIONS, dayPart, headline, timeText, dateText, planTime, spokenClock, pickAnswer, whenText, daysUntil, todaysPlan, mostAsked, MAX_STORIES, storyReady, pickStory, nudgesDue, everyText, EVERY, MAX_NUDGES, hoursOk, newId, makeGate } from './logic.js';
 import { load, save, backupFile, readBackup, examples } from './store.js';
-import { startRecording, say, ring, readyBell, bellReady, hush, urlOf, MAX_SECONDS } from './sound.js';
+import { startRecording, say, ring, readyBell, bellReady, hush, urlOf, MAX_SECONDS, STORY } from './sound.js';
 
 const $ = s => document.querySelector(s);
 const root = $('#app');
@@ -51,8 +51,11 @@ function drawClock() {
   document.body.dataset.part = part;
   document.body.classList.toggle('dim', s.dim && part === 'night' && !alarm);
   const plan = part === 'night' ? [] : todaysPlan(data.plan, d);
-  const qs = data.questions.filter(q => q.label);
-  root.replaceChildren(h('main', { class: `clock n${qs.length}` },
+  const qs = data.questions.filter(q => q.label), story = data.stories.some(storyReady);
+  const tile = (cls, pic, words, tap) => h('button', { class: cls, onclick: tap }, pic, h('span', { class: 'lbl' }, words));
+  const tiles = qs.length ? h('div', { class: 'tiles' }, qs.map(q => tile('tile', picture(q), q.label, () => answer(q)))) : null;
+  const side = !story ? tiles : tiles ? h('div', { class: 'side' }, tiles, tile('story', emoji('📖'), 'Tell me a story', tellStory)) : h('div', { class: 'tiles' }, tile('tile', emoji('📖'), 'Tell me a story', tellStory));
+  root.replaceChildren(h('main', { class: `clock n${qs.length || (story ? 1 : 0)}${story && tiles ? ' has-story' : ''}` },
     h('button', { class: 'face', 'aria-label': 'Say the day and time', onclick: () => sayClock() },
       sky(d),
       h('span', { class: 'day' }, head.day),
@@ -60,7 +63,7 @@ function drawClock() {
       h('span', { class: 'time' }, timeText(d, s.hour24)),
       h('span', { class: 'date' }, dateText(d)),
       plan.length ? h('span', { class: 'plan' }, plan.map(p => h('span', { class: 'pl' + (p.now ? ' on' : '') }, h('b', {}, p.now ? 'Now' : planTime(p.time, s.hour24)), h('span', {}, p.text)))) : null),
-    qs.length ? h('div', { class: 'tiles' }, qs.map(q => h('button', { class: 'tile', onclick: () => answer(q) }, picture(q), h('span', { class: 'lbl' }, q.label)))) : null));
+    side));
   if (data.nudges.length && !bellReady()) root.append(h('div', { class: 'wake' }, 'Touch the screen once to turn on reminder sounds'));
   fitAll();
 }
@@ -107,12 +110,19 @@ function answer(q) {
   showAnswer({ pic: picture(q), title: q.label, lines: [a.text, when], sound: { audio: a.audio, text: [a.text, when].filter(Boolean).join('. ') } });
 }
 
-function showAnswer({ pic, title, lines, sound }) {
+const heard = []; // stories already told, so none comes round again too soon
+function tellStory() {
+  if ($('.answer')) return;
+  const s = pickStory(data.stories, heard); if (!s) return;
+  showAnswer({ pic: picture(s), title: s.text ? s.label : '', lines: [s.text || s.label || 'A story for you'], sound: { audio: s.audio, text: s.text }, longest: 240000, more: data.stories.filter(storyReady).length > 1 });
+}
+
+function showAnswer({ pic, title, lines, sound, longest = 90000, more = false }) {
   let timer;
   const close = () => { clearTimeout(timer); hush(); box.remove(); };
   const play = async () => {
     clearTimeout(timer); box.classList.add('talking');
-    timer = setTimeout(close, 90000);
+    timer = setTimeout(close, longest);
     const finished = await say(sound, data.settings.speak);
     if (!finished) return; // replaced by a newer sound
     box.classList.remove('talking');
@@ -126,6 +136,7 @@ function showAnswer({ pic, title, lines, sound }) {
       lines.filter(Boolean).map((t, i) => h('p', { class: i ? 'ans-when' : 'ans-a' }, t)),
       h('div', { class: 'ans-btns' },
         canPlay ? h('button', { class: 'big', onclick: play }, 'Hear it again') : null,
+        more ? h('button', { class: 'big', onclick: () => { close(); tellStory(); } }, 'Another story') : null,
         h('button', { class: 'big ok', onclick: close }, 'OK'))));
   document.body.append(box);
   fitAll();
@@ -230,7 +241,7 @@ function welcome() {
     svg('<svg viewBox="0 0 512 512" width="96"><rect width="512" height="512" rx="110" fill="#1f4e5f"/><path d="M116 236a140 140 0 0 1 280 0v18a140 140 0 0 1-140 140h-34l-74 50 12-74a140 140 0 0 1-44-102z" fill="#fdf6e9"/><path d="M256 162v82l54 34" fill="none" stroke="#1f4e5f" stroke-width="26" stroke-linecap="round"/></svg>'),
     h('h1', {}, 'Near & Clear'), h('p', { class: 'lead' }, 'A calm day clock that answers in your voice.'),
     h('div', { class: 'card' }, h('ol', {},
-      h('li', {}, 'Add up to six questions they often ask.'), h('li', {}, 'Record your answer to each one, and add a photo.'), h('li', {}, 'Leave the tablet plugged in where they sit.'))),
+      h('li', {}, 'Add up to six questions they often ask.'), h('li', {}, 'Record your answer to each one, and add a photo.'), h('li', {}, 'Record a few happy stories or comforting words.'), h('li', {}, 'Leave the tablet plugged in where they sit.'))),
     h('button', { class: 'btn primary wide', onclick: async () => { Object.assign(data, examples()); data.settings.setupDone = true; await keep(); go('family'); toast('These are only examples. Tap one to make it yours.'); } }, 'Start with examples'),
     h('button', { class: 'btn wide', onclick: async () => { data.settings.setupDone = true; await keep(); go('family'); } }, 'Start empty'),
     h('label', { class: 'btn wide' }, 'Restore a backup', restoreInput()),
@@ -260,6 +271,16 @@ function family() {
       data.questions.length < MAX_QUESTIONS
         ? h('button', { class: 'btn', onclick: async () => { const q = { id: newId(), label: '', emoji: '💙', photo: null, date: '', answers: [{ id: newId(), text: '', parts: [], days: [], audio: null }] }; data.questions.push(q); await keep('questions'); go('question', q.id); } }, '+ Add a question')
         : h('p', { class: 'fine' }, 'Six is the most, so the buttons stay big.')),
+
+    h('div', { class: 'card' }, h('h2', {}, 'Stories and comforting words'),
+      h('p', { class: 'fine' }, 'These add a “Tell me a story” button to the clock. Each tap plays one at random, and none repeats until all have been heard.'),
+      data.stories.length < 3 ? h('p', {}, h('b', {}, 'Three or more works best. '), 'It can be one kind sentence or a story of up to two minutes.') : null,
+      h('div', { class: 'rows' }, data.stories.map(x => h('div', { class: 'row' }, h('button', { class: 'row-main', onclick: () => go('story', x.id) }, picture(x), h('span', {}, h('b', {}, x.label || 'New story'),
+        h('small', { class: x.audio ? '' : 'warn' }, x.audio ? 'Your voice is recorded' : x.text ? 'Not recorded yet. A computer voice reads it.' : 'Empty, so it won’t play yet')))))),
+      data.stories.length < MAX_STORIES ? h('div', {}, h('p', {}, h('b', {}, 'Ideas to add:')), h('div', { class: 'chips' }, STORIES.map(([emoji, label]) => h('button', { class: 'chip', onclick: async () => {
+        const x = { id: newId(), label, text: '', emoji, photo: null, audio: null };
+        data.stories.push(x); await keep('stories'); go('story', x.id);
+      } }, `${emoji} ${label || 'Something else'}`)))) : h('p', { class: 'fine' }, 'Ten is the most.')),
 
     h('div', { class: 'card' }, h('h2', {}, 'Today’s plan'), h('p', { class: 'fine' }, 'The next three things show on the clock.'),
       h('div', { class: 'rows' }, [...data.plan].sort((a, b) => a.time.localeCompare(b.time)).map(planRow)),
@@ -312,6 +333,28 @@ function photoRow(x, key) {
   return h('div', { class: 'photo-row' }, picture(x), h('div', {},
     h('label', { class: 'btn' }, x.photo ? 'Change the photo' : 'Add a photo', h('input', { type: 'file', accept: 'image/*', class: 'hide', onchange: async e => { const f = e.target.files[0]; if (!f) return; try { x.photo = await shrink(f); await keep(key); redraw(); } catch { toast('That picture could not be opened. Try another one.'); } } })),
     x.photo ? h('button', { class: 'btn', onclick: () => { x.photo = null; keep(key); redraw(); } }, 'Remove photo') : null));
+}
+
+const STORIES = [['💙', 'You are loved'], ['👧', 'When I was little'], ['😄', 'A funny family story'], ['🌷', 'Your garden'], ['🐕', 'A favourite pet'], ['🏖️', 'A happy holiday'], ['🙏', 'A prayer or poem'], ['📖', '']];
+let slow;
+const keepSoon = key => { clearTimeout(slow); slow = setTimeout(() => keep(key), 500); }; // recordings here are big, so don't save on every letter
+function storyPage() {
+  const x = data.stories.find(s => s.id === editing);
+  if (!x) return family();
+  return h('section', { class: 'page' },
+    h('div', { class: 'bar' }, h('h1', {}, 'One story'), h('button', { class: 'btn primary', onclick: () => go('family') }, 'Done')),
+    h('div', { class: 'card' }, h('h2', {}, 'Tips for telling it'), h('ul', {},
+      h('li', {}, 'Start with “I remember…”, not “Do you remember?”, so it never feels like a test.'),
+      h('li', {}, 'Choose happy, simple memories. Leave out anything that might bring sadness or worry.'),
+      h('li', {}, 'Speak slowly, as if you were sitting beside them. End with something warm, like “I love you.”'))),
+    h('div', { class: 'card' },
+      field('Name', h('input', { type: 'text', value: x.label, maxLength: 40, placeholder: 'The day we got the puppy', oninput: e => { x.label = e.target.value.trim(); keepSoon('stories'); } })),
+      recSlot(x, 'stories', STORY),
+      field('Words on the screen (optional)', h('textarea', { rows: 4, value: x.text, maxLength: 400, placeholder: 'I remember the day we brought Daisy home…', oninput: e => { x.text = e.target.value.trim(); keepSoon('stories'); } }), 'If you don’t record this one, a computer voice reads these words.'),
+      photoRow(x, 'stories')),
+    h('div', { class: 'btns' },
+      h('button', { class: 'btn', onclick: () => { if (recorder) return toast('Finish the recording first.'); if (!storyReady(x)) return toast('Record it or type some words first.'); if (!$('.answer')) showAnswer({ pic: picture(x), title: x.text ? x.label : '', lines: [x.text || x.label || 'A story for you'], sound: x, longest: 240000 }); } }, 'Try it now'),
+      h('button', { class: 'btn danger', onclick: async () => { if (!confirm(`Remove “${x.label || 'this story'}” and its recording? This can’t be undone.`)) return; data.stories.splice(data.stories.indexOf(x), 1); await keep('stories'); go('family'); } }, 'Remove this story')));
 }
 
 const NUDGES = [ // picture, name, words, minutes between, first, last
@@ -375,7 +418,7 @@ function question() {
 }
 
 /** Record, play and delete one voice recording. */
-function recSlot(a, key) {
+function recSlot(a, key, { max = MAX_SECONDS, rate } = {}) {
   const slot = h('div', { class: 'rec' });
   const show = () => {
     if (a.audio) slot.replaceChildren(
@@ -398,12 +441,12 @@ function recSlot(a, key) {
     slot.replaceChildren(h('p', { class: 'fine' }, 'Allow the microphone if you are asked…'));
     recorder = { cancel() {} }; // holds the place while the microphone is being allowed
     const place = recorder;
-    try { rec = await startRecording(finish); } catch (e) { if (recorder === place) recorder = null; toast(e.message); return show(); }
+    try { rec = await startRecording(finish, max, rate); } catch (e) { if (recorder === place) recorder = null; toast(e.message); return show(); }
     if (recorder !== place) return rec.cancel(); // they left the page
     recorder = rec; t0 = Date.now();
     const count = h('b', {}, '0');
     tick = setInterval(() => { if (recorder !== rec) return clearInterval(tick); count.textContent = String(Math.round((Date.now() - t0) / 1000)); idle = Date.now(); }, 500);
-    slot.replaceChildren(h('button', { class: 'btn rec-btn on', onclick: finish }, '■ Stop'), h('span', { class: 'fine' }, count, ` of ${MAX_SECONDS} seconds`));
+    slot.replaceChildren(h('button', { class: 'btn rec-btn on', onclick: finish }, '■ Stop'), h('span', { class: 'fine' }, count, ` of ${max} seconds`));
   };
   show();
   return slot;
@@ -477,7 +520,7 @@ function draw() {
     if (Date.now() - idle > 10 * 60000) return go('clock'); // never leave settings open for them to find
     if (drawn === view) return;
     drawn = view; root.style.transform = ''; document.body.classList.remove('dim'); document.body.dataset.part = 'morning';
-    root.replaceChildren(!data.settings.agreed ? agree() : view === 'question' ? question() : view === 'nudge' ? nudgePage() : family());
+    root.replaceChildren(!data.settings.agreed ? agree() : view === 'question' ? question() : view === 'nudge' ? nudgePage() : view === 'story' ? storyPage() : family());
   }
 }
 
