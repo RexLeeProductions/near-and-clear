@@ -1,4 +1,4 @@
-// Everything is kept on this tablet, in one small database. Nothing is sent anywhere.
+// Everything is kept on this device, in one small database. Only share.js ever sends anything, and only when family sharing is on.
 import { cleanData, newId } from './logic.js';
 
 let dbp;
@@ -18,12 +18,14 @@ async function put(pairs) {
   });
 }
 
-const KEYS = ['settings', 'questions', 'plan', 'nudges', 'stories', 'taps'];
+const KEYS = ['settings', 'questions', 'plan', 'nudges', 'stories', 'greetings', 'taps'];
 export async function load() {
   const vals = await Promise.all(KEYS.map(get)), raw = {};
   KEYS.forEach((k, i) => { raw[k] = vals[i]; });
   return cleanData(raw);
 }
+export const loadShare = () => get('share'); // this device's side of family sharing; never part of a backup
+export const saveShare = s => put([['share', s]]);
 export const save = (data, ...keys) => put((keys.length ? keys : KEYS).map(k => [k, data[k]]));
 
 const toUrl = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(b); });
@@ -40,8 +42,8 @@ export async function backupFile(data) {
     answers: await Promise.all(q.answers.map(async a => ({ ...a, audio: a.audio ? await toUrl(a.audio) : null }))),
   })));
   const media = x => Promise.all(x.map(async m => ({ ...m, photo: m.photo ? await toUrl(m.photo) : null, audio: m.audio ? await toUrl(m.audio) : null })));
-  const nudges = await media(data.nudges), stories = await media(data.stories);
-  return new Blob([JSON.stringify({ app: 'near-and-clear', version: 1, ...data, questions, nudges, stories })], { type: 'application/json' });
+  const nudges = await media(data.nudges), stories = await media(data.stories), greetings = await media(data.greetings);
+  return new Blob([JSON.stringify({ app: 'near-and-clear', version: 1, ...data, questions, nudges, stories, greetings })], { type: 'application/json' });
 }
 export function readBackup(text) {
   let raw;

@@ -6,7 +6,7 @@ export const PARTS = ['morning', 'afternoon', 'evening', 'night'];
 export const MAX_QUESTIONS = 6;
 
 export const DEFAULTS = {
-  name: '', hour24: false, dim: true, speak: true, setupDone: false,
+  greets: ['09:00'], hour24: false, dim: true, speak: true, setupDone: false,
   hours: { morning: 6, afternoon: 12, evening: 17, night: 21 },
 };
 
@@ -113,7 +113,7 @@ export const NUDGE_MINUTES = 15; // one that could not be shown by then is skipp
 const minutes = t => { const [H, M] = t.split(':').map(Number); return H * 60 + M; };
 
 /** The reminders to show now, oldest first. `every` is in minutes (0 = once a day, at `from`); `last` is the newest one already dealt with. */
-export function nudgesDue(nudges, d) {
+export function nudgesDue(nudges, d, within = NUDGE_MINUTES) {
   const out = [];
   for (const r of nudges) {
     if (r.days.length && !r.days.includes(d.getDay())) continue;
@@ -121,7 +121,7 @@ export function nudgesDue(nudges, d) {
     for (let m = to - (r.every ? (to - from) % r.every : 0); m >= from; m -= r.every || 1e4) {
       const t = +new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, m);
       if (t > d) continue;
-      if (d - t < NUDGE_MINUTES * 60000 && t > r.last) out.push({ r, due: t });
+      if (d - t < within * 60000 && t > r.last) out.push({ r, due: t });
       break; // only the newest matters
     }
   }
@@ -129,11 +129,24 @@ export function nudgesDue(nudges, d) {
 }
 /** 120 -> "Every 2 hours" */
 export const everyText = n => (n === 60 ? 'Every hour' : n === 30 ? 'Every 30 minutes' : n === 90 ? 'Every hour and a half' : `Every ${n / 60} hours`);
+
+// ---------- daily greetings ----------
+
+export const MAX_GREETS = 3; // times a day
+/** The greeting time to use now, or 0. One missed by up to an hour still plays. */
+export const greetingDue = (times, last, d) => (nudgesDue(times.map(t => ({ days: [], every: 0, from: t, to: t, last })), d, 60).pop() || { due: 0 }).due;
+/** One for today's date comes first, then ones never heard, then the one heard longest ago. */
+export function pickGreeting(all, d, rand = Math.random) {
+  const today = isoDate(d), ready = all.filter(storyReady), heardToday = g => g.last && isoDate(new Date(g.last)) === today;
+  const oldest = list => { const least = Math.min(...list.map(g => g.last)), l = list.filter(g => g.last === least); return l[Math.floor(rand() * l.length)]; };
+  const dated = ready.filter(g => g.date === today), fresh = dated.filter(g => !heardToday(g)), any = ready.filter(g => !g.date);
+  return fresh.length ? oldest(fresh) : any.length ? oldest(any) : dated.length ? oldest(dated) : null;
+}
 export const EVERY = [30, 60, 90, 120, 180, 240];
 
 // ---------- stories ----------
 
-export const MAX_STORIES = 10;
+export const MAX_STORIES = 10, MAX_SHARED = 40; // the second is for a whole family sharing
 export const storyReady = s => !!(s.audio || s.text);
 /** A story at random, but never one again until all have been heard, and never the same one twice in a row. `heard` is changed. */
 export function pickStory(stories, heard, rand = Math.random) {
@@ -204,19 +217,21 @@ export function cleanData(raw, media = x => x) {
   const s = raw.settings || {}, hours = { ...DEFAULTS.hours, ...(s.hours || {}) };
   for (const k in hours) hours[k] = Number(hours[k]);
   const days = x => list(x).filter(n => Number.isInteger(n) && n >= 0 && n < 7);
+  const id = x => (/^[\w-]{1,40}$/.test(x || '') ? x : newId()), clock = t => /^([01]\d|2[0-3]):[0-5]\d$/.test(t || '');
   const iso = x => (/^\d{4}-\d\d-\d\d$/.test(x || '') ? x : '');
   return {
-    settings: { name: str(s.name, 30), hour24: !!s.hour24, dim: s.dim !== false, speak: s.speak !== false, setupDone: !!s.setupDone, agreed: Number.isFinite(s.agreed) ? s.agreed : 0, hours: hoursOk(hours) ? hours : { ...DEFAULTS.hours } },
-    questions: list(raw.questions).slice(0, MAX_QUESTIONS).map(q => {
+    settings: { greets: [...new Set(Array.isArray(s.greets) ? s.greets.filter(clock) : DEFAULTS.greets)].sort().slice(0, MAX_GREETS), greetLast: Number.isFinite(s.greetLast) ? s.greetLast : 0, order: list(s.order).map(x => str(x, 40)).slice(0, 50), hour24: !!s.hour24, dim: s.dim !== false, speak: s.speak !== false, setupDone: !!s.setupDone, agreed: Number.isFinite(s.agreed) ? s.agreed : 0, hours: hoursOk(hours) ? hours : { ...DEFAULTS.hours } },
+    questions: list(raw.questions).filter(Boolean).slice(0, MAX_QUESTIONS * 2).map(q => {
       const answers = list(q.answers).map(a => ({ id: str(a.id, 40) || newId(), text: str(a.text, 160), parts: list(a.parts).filter(p => PARTS.includes(p)), days: days(a.days), audio: media(a.audio) || null }));
       // the first answer is always the "any time" one, so a question can never go unanswered
       if (!answers.length) answers.push({ id: newId(), text: '', parts: [], days: [], audio: null });
       answers[0].parts = []; answers[0].days = [];
-      return { id: str(q.id, 40) || newId(), label: str(q.label, 40), emoji: str(q.emoji, 8) || '💙', photo: media(q.photo) || null, date: iso(q.date), answers };
+      return { id: id(q.id), label: str(q.label, 40), emoji: str(q.emoji, 8) || '💙', photo: media(q.photo) || null, date: iso(q.date), answers };
     }),
     plan: list(raw.plan).filter(p => /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time || '')).map(p => ({ id: str(p.id, 40) || newId(), time: p.time, text: str(p.text, 40), days: days(p.days), date: iso(p.date) })),
-    nudges: list(raw.nudges).filter(r => r && /^([01]\d|2[0-3]):[0-5]\d$/.test(r.from || '')).slice(0, MAX_NUDGES).map(r => ({ id: str(r.id, 40) || newId(), label: str(r.label, 40), text: str(r.text, 160), emoji: str(r.emoji, 8) || '🔔', every: EVERY.includes(r.every) ? r.every : 0, from: r.from, to: /^([01]\d|2[0-3]):[0-5]\d$/.test(r.to || '') && r.to >= r.from ? r.to : r.from, days: days(r.days), last: Number.isFinite(r.last) ? r.last : 0, photo: media(r.photo) || null, audio: media(r.audio) || null })),
-    stories: list(raw.stories).filter(Boolean).slice(0, MAX_STORIES).map(s => ({ id: str(s.id, 40) || newId(), label: str(s.label, 40), text: str(s.text, 400), emoji: str(s.emoji, 8) || '📖', photo: media(s.photo) || null, audio: media(s.audio) || null })),
+    nudges: list(raw.nudges).filter(r => r && clock(r.from)).slice(0, MAX_NUDGES * 2).map(r => ({ id: id(r.id), label: str(r.label, 40), text: str(r.text, 160), emoji: str(r.emoji, 8) || '🔔', every: EVERY.includes(r.every) ? r.every : 0, from: r.from, to: /^([01]\d|2[0-3]):[0-5]\d$/.test(r.to || '') && r.to >= r.from ? r.to : r.from, days: days(r.days), last: Number.isFinite(r.last) ? r.last : 0, photo: media(r.photo) || null, audio: media(r.audio) || null })),
+    stories: list(raw.stories).filter(Boolean).slice(0, MAX_SHARED).map(s => ({ id: id(s.id), by: str(s.by, 40), label: str(s.label, 40), text: str(s.text, 400), emoji: str(s.emoji, 8) || '📖', photo: media(s.photo) || null, audio: media(s.audio) || null })),
+    greetings: list(raw.greetings).filter(Boolean).slice(0, MAX_SHARED).map(g => ({ id: id(g.id), by: str(g.by, 40), last: Number.isFinite(g.last) ? g.last : 0, date: iso(g.date), label: str(g.label, 40), text: str(g.text, 400), emoji: str(g.emoji, 8) || '💬', photo: media(g.photo) || null, audio: media(g.audio) || null })),
     taps: list(raw.taps).filter(t => t && Number.isFinite(t.t)).map(t => ({ q: str(t.q, 40), t: t.t })).slice(-3000),
   };
 }
