@@ -1,22 +1,32 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Near & Clear</title>
-<meta name="description" content="A calm day clock that answers in your voice.">
-<meta name="theme-color" content="#fdf6e9">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Near & Clear">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css">
-</head>
-<body data-part="morning">
-<div id="app"></div>
-<noscript>Near & Clear needs JavaScript switched on.</noscript>
-<script type="module" src="app.js"></script>
-</body>
-</html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Near & Clear has moved</title><link rel="icon" href="icon.svg">
+<style>
+body { margin: 0; background: #f8f4ec; color: #16303b; font: 19px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; }
+main { max-width: 560px; margin: 0 auto; padding: 32px 18px; text-align: center; } h1 { font-size: 32px; line-height: 1.15; margin: 14px 0; }
+.btn { display: block; width: 100%; box-sizing: border-box; font: inherit; font-weight: 700; padding: 14px; border-radius: 12px; border: 2px solid #1f4e5f; background: #fff; color: #1f4e5f; text-decoration: none; margin: 14px 0; cursor: pointer; overflow-wrap: anywhere; }
+.go { background: #1f4e5f; color: #fff; } .card { background: #fff; border: 1px solid #e6dcc8; border-radius: 14px; padding: 18px; margin-top: 26px; text-align: left; } .card h2 { font-size: 21px; margin: 0 0 6px; } [hidden] { display: none; }
+</style></head><body><main>
+<img src="icon.svg" alt="" width="90"><h1>Near &amp; Clear has moved</h1>
+<p>Please open it at its new address, then add it to your home screen from there.</p>
+<a class="btn go" id="go" href="https://near-and-clear.pages.dev/">near-and-clear.pages.dev</a>
+<div class="card" id="old" hidden><h2>This device has a clock saved here</h2>
+<ol><li>Tap <b>Save a backup</b>.</li><li>Open the new address and enter your unlock code.</li><li>Tap <b>Restore a backup</b> and choose the file.</li></ol>
+<button class="btn" id="save">Save a backup</button><p id="msg" role="status"></p></div>
+</main><script type="module">
+const $ = id => document.getElementById(id);
+if (/join=/.test(location.hash)) $('go').href += location.hash; // an invitation still works at the new address
+navigator.serviceWorker?.getRegistration().then(r => r && r.update()).catch(() => {});
+const { load, backupFile } = await import('./store.js');
+const data = await load();
+if (data.settings.setupDone) $('old').hidden = false;
+$('save').onclick = async () => {
+  try {
+    const d = new Date(), name = `near-and-clear-backup-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`;
+    const blob = await backupFile(data), file = new File([blob], name, { type: 'application/json' });
+    if (/iPad|iPhone|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
+    $('msg').textContent = 'Backup saved to your downloads.';
+  } catch (e) { if (e.name !== 'AbortError') $('msg').textContent = 'The backup could not be saved: ' + e.message; }
+};
+</script></body></html>
