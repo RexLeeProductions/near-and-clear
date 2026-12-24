@@ -106,37 +106,7 @@ export function todaysPlan(items, d, max = 3) {
     .map(i => ({ ...i, now: i.mins <= now }));
 }
 
-// ---------- medicine reminders ----------
-
-export const MAX_MEDS = 8;
-export const RING_MINUTES = 60; // after this it stops asking, so nobody is told to take a dose very late
-export const REPEAT_MINUTES = 5;
-
-/** The times (newest first) this reminder has come round, today and `back` days before. Built from the calendar, so clock changes are fine. */
-function timesDue(m, d, back) {
-  const [H, M] = m.time.split(':').map(Number), out = [];
-  for (let i = 0; i <= back; i++) {
-    const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() - i, H, M);
-    if (t <= d && +t >= m.since && (!m.days.length || m.days.includes(t.getDay()))) out.push(+t);
-  }
-  return out;
-}
-const answered = (doses, m, due) => doses.some(x => x.m === m.id && x.due === due);
-
-/** Reminders that should be ringing now, oldest first. Looks at yesterday too, for one set just before midnight. */
-export function medsDue(meds, doses, d) {
-  return meds.flatMap(m => timesDue(m, d, 1).filter(t => d - t < RING_MINUTES * 60000 && !answered(doses, m, t)).map(due => ({ m, due }))).sort((a, b) => a.due - b.due);
-}
-/** Reminders from the last week that nobody tapped and that nobody has written down yet. */
-export function medsMissed(meds, doses, d) {
-  return meds.flatMap(m => timesDue(m, d, 7).filter(t => d - t >= RING_MINUTES * 60000 && !answered(doses, m, t)).map(due => ({ m: m.id, label: m.label, due, t: 0 })));
-}
-/** The last one tapped today, for the "did I take my pills?" line on the clock. */
-export function lastTaken(doses, d) {
-  return doses.filter(x => x.t && x.t <= +d && isoDate(new Date(x.t)) === isoDate(d)).sort((a, b) => b.t - a.t)[0] || null;
-}
-
-// ---------- other reminders: water, washroom, a walk ----------
+// ---------- reminders: water, washroom, a walk ----------
 
 export const MAX_NUDGES = 8;
 export const NUDGE_MINUTES = 15; // one that could not be shown by then is skipped
@@ -185,10 +155,10 @@ export function tidySound(x, rate) {
   return out;
 }
 
-/** Three soft pairs of bell notes. */
+/** Two soft bell notes. */
 export function chimeSound(rate) {
-  const x = new Float32Array(Math.round(rate * 4.2));
-  [[0, 659], [0.45, 523], [1.4, 659], [1.85, 523], [2.8, 659], [3.25, 523]].forEach(([at, hz]) => {
+  const x = new Float32Array(Math.round(rate * 1.4));
+  [[0, 659], [0.45, 523]].forEach(([at, hz]) => {
     for (let i = 0, a = Math.round(at * rate); i < rate * 0.95 && a + i < x.length; i++) {
       const t = i / rate, w = 2 * Math.PI * hz * t;
       x[a + i] += 0.5 * Math.min(1, t / 0.01) * Math.exp(-4 * t) * (Math.sin(w) + 0.35 * Math.sin(2 * w)) * Math.min(1, (0.95 - t) / 0.05);
@@ -222,7 +192,7 @@ export function cleanData(raw, media = x => x) {
   const days = x => list(x).filter(n => Number.isInteger(n) && n >= 0 && n < 7);
   const iso = x => (/^\d{4}-\d\d-\d\d$/.test(x || '') ? x : '');
   return {
-    settings: { name: str(s.name, 30), hour24: !!s.hour24, dim: s.dim !== false, speak: s.speak !== false, setupDone: !!s.setupDone, hours: hoursOk(hours) ? hours : { ...DEFAULTS.hours } },
+    settings: { name: str(s.name, 30), hour24: !!s.hour24, dim: s.dim !== false, speak: s.speak !== false, setupDone: !!s.setupDone, agreed: Number.isFinite(s.agreed) ? s.agreed : 0, hours: hoursOk(hours) ? hours : { ...DEFAULTS.hours } },
     questions: list(raw.questions).slice(0, MAX_QUESTIONS).map(q => {
       const answers = list(q.answers).map(a => ({ id: str(a.id, 40) || newId(), text: str(a.text, 160), parts: list(a.parts).filter(p => PARTS.includes(p)), days: days(a.days), audio: media(a.audio) || null }));
       // the first answer is always the "any time" one, so a question can never go unanswered
@@ -231,9 +201,7 @@ export function cleanData(raw, media = x => x) {
       return { id: str(q.id, 40) || newId(), label: str(q.label, 40), emoji: str(q.emoji, 8) || '💙', photo: media(q.photo) || null, date: iso(q.date), answers };
     }),
     plan: list(raw.plan).filter(p => /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time || '')).map(p => ({ id: str(p.id, 40) || newId(), time: p.time, text: str(p.text, 40), days: days(p.days), date: iso(p.date) })),
-    meds: list(raw.meds).filter(m => m && /^([01]\d|2[0-3]):[0-5]\d$/.test(m.time || '')).slice(0, MAX_MEDS).map(m => ({ id: str(m.id, 40) || newId(), label: str(m.label, 40), text: str(m.text, 160), time: m.time, days: days(m.days), since: Number.isFinite(m.since) ? m.since : 0, photo: media(m.photo) || null, audio: media(m.audio) || null })),
     nudges: list(raw.nudges).filter(r => r && /^([01]\d|2[0-3]):[0-5]\d$/.test(r.from || '')).slice(0, MAX_NUDGES).map(r => ({ id: str(r.id, 40) || newId(), label: str(r.label, 40), text: str(r.text, 160), emoji: str(r.emoji, 8) || '🔔', every: EVERY.includes(r.every) ? r.every : 0, from: r.from, to: /^([01]\d|2[0-3]):[0-5]\d$/.test(r.to || '') && r.to >= r.from ? r.to : r.from, days: days(r.days), last: Number.isFinite(r.last) ? r.last : 0, photo: media(r.photo) || null, audio: media(r.audio) || null })),
-    doses: list(raw.doses).filter(x => x && Number.isFinite(x.due)).map(x => ({ m: str(x.m, 40), label: str(x.label, 40), due: x.due, t: Number.isFinite(x.t) ? x.t : 0 })).slice(-500),
     taps: list(raw.taps).filter(t => t && Number.isFinite(t.t)).map(t => ({ q: str(t.q, 40), t: t.t })).slice(-3000),
   };
 }

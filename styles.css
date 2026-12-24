@@ -72,9 +72,7 @@ img.pic { object-fit: cover; border-radius: 2.6vmin; pointer-events: none; }
 @media (orientation: portrait) { .answer { grid-template-columns: 1fr; grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); } .answer img.pic { height: 100%; max-height: 36vh; } .ans-txt { text-align: center; } .ans-btns { justify-content: center; } }
 @media (prefers-reduced-motion: reduce) { .talking .ans-pic .pic { animation: none; } }
 
-/* ---------- medicine reminders ---------- */
-.alarm .big { font-size: calc(var(--m) * 4.4); padding: calc(var(--m) * 2.4) calc(var(--m) * 3.6); } .alarm .big.ok { font-size: calc(var(--m) * 6); flex: 1 1 100%; }
-.pl.took { color: var(--soft); } .pl.took > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ---------- reminders ---------- */
 .wake { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 4; background: var(--accent); color: var(--bg); font-weight: 700; font-size: 16px; padding: 8px 16px; border-radius: 999px; pointer-events: none; width: max-content; max-width: 94vw; text-align: center; }
 
 /* ---------- the hidden way in ---------- */
@@ -115,8 +113,6 @@ input[type=text], input[type=time], input[type=date], textarea, select { font: i
 .asked > div { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 40px; gap: 12px; align-items: center; padding: 5px 0; } .asked meter { width: 100%; height: 18px; } .asked b { text-align: right; }
 .rec { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 60px; }
 .rec-btn { border-color: #b3372a; color: #b3372a; } .rec-btn.on { background: #b3372a; color: #fff; }
-.page h3 { font-size: 17px; margin: 14px 0 4px; }
-.log > div { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr); gap: 10px; padding: 7px 0; border-top: 1px solid #ece4d3; font-size: 15px; overflow-wrap: anywhere; } .log .warn { color: #a03f25; }
 .warnbox { background: #fdf1e3; border-radius: 12px; padding: 12px 14px; }
 .welcome { text-align: center; max-width: 480px; } .welcome .card { text-align: left; } .welcome h1 { font-size: 34px; } .lead { font-size: 20px; }
 .toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 30; background: #16303b; color: #fff; padding: 14px 20px; border-radius: 14px; font-size: 17px; font-weight: 600; width: max-content; max-width: calc(100vw - 32px); }
