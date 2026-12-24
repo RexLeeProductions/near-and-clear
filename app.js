@@ -176,7 +176,7 @@ function checkReminders() {
 
 // ---------- the way into family settings: hold the corner, then tap three numbers ----------
 
-const corner = h('button', { class: 'corner', 'aria-label': 'Family settings: press and hold' }, svg('<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'));
+const corner = h('button', { class: 'corner', 'aria-label': 'Settings: press and hold' }, svg('<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'));
 {
   let t;
   const off = () => { clearTimeout(t); corner.classList.remove('holding'); };
@@ -194,8 +194,8 @@ function gate() {
     if (typed.length < 3) return;
     if (typed === g.digits) { close(); go('family'); } else { typed = ''; dots.textContent = 'Not quite. Try again.'; }
   };
-  const box = h('div', { class: 'gate', role: 'dialog', 'aria-label': 'Family settings' }, h('div', { class: 'gate-in' },
-    h('h2', {}, 'Family settings'), h('p', {}, 'Tap these numbers: ', h('b', {}, g.words)), dots,
+  const box = h('div', { class: 'gate', role: 'dialog', 'aria-label': 'Settings' }, h('div', { class: 'gate-in' },
+    h('h2', {}, 'Settings'), h('p', {}, 'Tap these numbers: ', h('b', {}, g.words)), dots,
     h('div', { class: 'keys' }, [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => h('button', { onclick: () => tap(String(n)) }, String(n)))),
     h('button', { class: 'btn', onclick: close }, 'Back to the clock')));
   const t = setTimeout(close, 30000);
@@ -265,7 +265,7 @@ function family() {
   const hourSelect = (k, from, to) => h('select', { onchange: e => setHour(k, e.target.value) }, Array.from({ length: to - from + 1 }, (_, i) => from + i).map(n => h('option', { value: n, selected: s.hours[k] === n }, planTime(String(n).padStart(2, '0') + ':00', s.hour24))));
   const phone = share.phone, full = share.role !== 'family', only = (yes, make) => (yes ? make() : null);
   return h('section', { class: 'page' },
-    h('div', { class: 'bar' }, h('h1', {}, phone ? 'Family page' : 'Family settings'), phone ? h('button', { class: 'btn primary', onclick: e => busyWith(e, async () => { await share.sync(true); if (share.on) toast(share.trouble || 'Up to date.'); }) }, 'Update now') : h('button', { class: 'btn primary', onclick: () => go('clock') }, 'Show the clock')),
+    h('div', { class: 'bar' }, h('h1', {}, phone ? 'Family page' : 'Settings'), phone ? h('button', { class: 'btn primary', onclick: e => busyWith(e, async () => { await share.sync(true); if (share.on) toast(share.trouble || 'Up to date.'); }) }, 'Update now') : h('button', { class: 'btn primary', onclick: () => go('clock') }, 'Show the clock')),
     phone ? sharingCard() : null,
 
     only(full, () => h('div', { class: 'card' }, h('h2', {}, 'Questions and answers'),
@@ -370,6 +370,11 @@ function voicePage() {
   const greeting = view === 'greeting', key = greeting ? 'greetings' : 'stories', what = greeting ? 'greeting' : 'story', x = data[key].find(s => s.id === editing);
   if (!x) return family();
   const show = () => showAnswer({ pic: picture(x), title: from(x) || (x.text ? x.label : ''), lines: [x.text || x.label || 'Something nice for you'], sound: x, longest: 240000 });
+  const label = h('span'), hint = h('span'); // these words are needed only while there is no recording
+  const words = () => {
+    label.textContent = x.audio ? 'Words on the screen (optional)' : `Type your ${what} here if you don’t record it`;
+    hint.textContent = x.audio ? 'Your recording plays, and these words show on the screen.' : 'A computer voice will read these words aloud, and they show on the screen.';
+  };
   return h('section', { class: 'page' },
     h('div', { class: 'bar' }, h('h1', {}, 'One ' + what), h('button', { class: 'btn primary', onclick: () => go('family') }, 'Done')),
     h('div', { class: 'card' }, h('h2', {}, greeting ? 'Tips for a greeting' : 'Tips for telling it'), greeting ? h('ul', {},
@@ -379,13 +384,13 @@ function voicePage() {
       h('li', {}, 'Choose happy, simple memories. Leave out anything that might bring sadness or worry.'),
       h('li', {}, 'Speak slowly, as if you were sitting beside them. End with something warm, like “I love you.”'))),
     h('div', { class: 'card' },
-      field('Name', h('input', { type: 'text', value: x.label, maxLength: 40, placeholder: greeting ? 'Good morning from Sarah' : 'The day we got the puppy', oninput: e => { x.label = e.target.value.trim(); keepSoon(key); } })),
-      recSlot(x, key, greeting ? undefined : STORY),
-      field('Words on the screen (optional)', h('textarea', { rows: greeting ? 2 : 4, value: x.text, maxLength: 400, placeholder: greeting ? 'Good morning, Mom! Have a lovely day.' : 'I remember the day we brought Daisy home…', oninput: e => { x.text = e.target.value.trim(); keepSoon(key); } }), 'If you don’t record this one, a computer voice reads these words.'),
+      field(greeting ? 'Greeting name' : 'Story name', h('input', { type: 'text', value: x.label, maxLength: 40, placeholder: greeting ? 'Good morning from Sarah' : 'The day we got the puppy', oninput: e => { x.label = e.target.value.trim(); keepSoon(key); } })),
+      recSlot(x, key, { ...(greeting ? {} : STORY), changed: words }),
+      field(label, h('textarea', { rows: greeting ? 2 : 4, value: x.text, maxLength: 400, placeholder: 'Place your text here', oninput: e => { x.text = e.target.value.trim(); keepSoon(key); } }), hint),
       greeting ? field('Only on one date (optional)', h('input', { type: 'date', value: x.date, onchange: e => { x.date = e.target.value; keep(key); } }), 'For a birthday or holiday. It plays first that day.') : null,
       photoRow(x, key)),
     h('div', { class: 'btns' },
-      h('button', { class: 'btn', onclick: () => { if (recorder) return toast('Finish the recording first.'); if (!storyReady(x)) return toast('Record it or type some words first.'); if (!$('.answer')) show(); } }, 'Try it now'),
+      h('button', { class: 'btn', onclick: () => { if (recorder) return toast('Finish the recording first.'); if (!storyReady(x)) return toast('Record your voice or type some text first.'); if (!$('.answer')) show(); } }, 'Try it now'),
       h('button', { class: 'btn danger', onclick: async () => { if (!confirm(`Remove “${x.label || 'this ' + what}” and its recording? This can’t be undone.`)) return; data[key].splice(data[key].indexOf(x), 1); await share.drop(x.id); await keep(key); go('family'); } }, 'Remove this ' + what)));
 }
 
@@ -504,7 +509,7 @@ function nudgePage() {
       photoRow(r, 'nudges'),
       r.photo ? null : h('div', { class: 'chips emoji' }, NUDGE_EMOJI.map(x => h('button', { class: 'chip' + (r.emoji === x ? ' on' : ''), 'aria-label': 'Picture ' + x, onclick: () => { r.emoji = x; keep('nudges'); redraw(); } }, x)))),
     h('div', { class: 'card' },
-      field('Words on the screen', h('textarea', { rows: 2, value: r.text, maxLength: 160, placeholder: 'It is time to water the plants.', oninput: e => { r.text = e.target.value.trim(); keep('nudges'); } }), 'Visitors can see this too, so keep private things gently worded.'),
+      field('Words on the screen', h('textarea', { rows: 2, value: r.text, maxLength: 160, placeholder: 'Place your text here', oninput: e => { r.text = e.target.value.trim(); keep('nudges'); } }), 'Visitors can see this too, so keep private things gently worded.'),
       recSlot(r, 'nudges')),
     /[💧☕]/u.test(r.emoji) ? h('p', { class: 'fine' }, 'Some people are told to limit how much they drink. If that might apply, check with their doctor first.') : null,
     h('div', { class: 'btns' },
@@ -536,7 +541,7 @@ function question() {
 }
 
 /** Record, play and delete one voice recording. */
-function recSlot(a, key, { max = MAX_SECONDS, rate } = {}) {
+function recSlot(a, key, { max = MAX_SECONDS, rate, changed } = {}) {
   const slot = h('div', { class: 'rec' });
   const show = () => {
     if (a.audio) slot.replaceChildren(
@@ -544,6 +549,7 @@ function recSlot(a, key, { max = MAX_SECONDS, rate } = {}) {
       h('button', { class: 'btn', onclick: start }, 'Record again'),
       h('button', { class: 'btn', onclick: () => { hush(); a.audio = null; keep(key); show(); } }, 'Delete recording'));
     else slot.replaceChildren(h('button', { class: 'btn rec-btn', onclick: start }, '● Record your voice'));
+    changed?.();
   };
   const start = async () => {
     if (recorder) return toast('Finish the other recording first.');
@@ -574,7 +580,7 @@ function answerCard(q, a, i) {
   return h('div', { class: 'card' },
     h('h2', {}, i ? 'Answer for a certain time' : 'Usual answer'),
     i ? h('div', {}, h('p', { class: 'fine' }, 'Play this one instead when it is:'), chips(PART_CHIPS, a.parts, () => keep('questions')), chips(DAY_CHIPS, a.days, () => keep('questions'))) : null,
-    field('Words on the screen', h('textarea', { rows: 2, value: a.text, maxLength: 160, placeholder: 'Anna is fine. She will be here soon.', oninput: e => { a.text = e.target.value.trim(); keep('questions'); } }), i ? null : 'Short and calm works best, as if they had never asked before.'),
+    field('Words on the screen', h('textarea', { rows: 2, value: a.text, maxLength: 160, placeholder: 'Place your text here', oninput: e => { a.text = e.target.value.trim(); keep('questions'); } }), i ? null : 'Short and calm works best, as if they had never asked before.'),
     recSlot(a, 'questions'),
     i ? h('button', { class: 'btn danger', onclick: () => { if (a.audio && !confirm('Remove this answer and its recording?')) return; q.answers.splice(i, 1); keep('questions'); redraw(); } }, 'Remove this answer') : null);
 }
